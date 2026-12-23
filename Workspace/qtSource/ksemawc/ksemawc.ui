@@ -32,7 +32,7 @@
    </font>
   </property>
   <property name="windowTitle">
-   <string>ksemawc</string>
+   <string>SEMAW</string>
   </property>
   <layout class="QVBoxLayout" name="verticalLayout_16">
    <item>
@@ -62,7 +62,7 @@
       <locale language="English" country="UnitedStates"/>
      </property>
      <property name="tabShape">
-      <enum>QTabWidget::TabShape::Rounded</enum>
+      <enum>QTabWidget::Rounded</enum>
      </property>
      <property name="currentIndex">
       <number>0</number>
@@ -179,7 +179,7 @@
          <item>
           <spacer name="horizontalSpacer_8">
            <property name="orientation">
-            <enum>Qt::Orientation::Vertical</enum>
+            <enum>Qt::Vertical</enum>
            </property>
            <property name="sizeHint" stdset="0">
             <size>
@@ -214,7 +214,7 @@
          <item>
           <spacer name="horizontalSpacer_10">
            <property name="orientation">
-            <enum>Qt::Orientation::Vertical</enum>
+            <enum>Qt::Vertical</enum>
            </property>
            <property name="sizeHint" stdset="0">
             <size>
@@ -227,7 +227,7 @@
          <item>
           <widget class="QPushButton" name="pushButton_about">
            <property name="text">
-            <string>About kSEMAWc</string>
+            <string>About SEMAW</string>
            </property>
           </widget>
          </item>
@@ -242,10 +242,10 @@
           </sizepolicy>
          </property>
          <property name="verticalScrollBarPolicy">
-          <enum>Qt::ScrollBarPolicy::ScrollBarAsNeeded</enum>
+          <enum>Qt::ScrollBarAsNeeded</enum>
          </property>
          <property name="horizontalScrollBarPolicy">
-          <enum>Qt::ScrollBarPolicy::ScrollBarAsNeeded</enum>
+          <enum>Qt::ScrollBarAsNeeded</enum>
          </property>
          <property name="widgetResizable">
           <bool>true</bool>
@@ -255,8 +255,8 @@
            <rect>
             <x>0</x>
             <y>0</y>
-            <width>1285</width>
-            <height>244</height>
+            <width>1277</width>
+            <height>406</height>
            </rect>
           </property>
           <layout class="QGridLayout" name="gridLayout_4">
@@ -1311,7 +1311,7 @@
        <item>
         <spacer name="verticalSpacer_12">
          <property name="orientation">
-          <enum>Qt::Orientation::Vertical</enum>
+          <enum>Qt::Vertical</enum>
          </property>
          <property name="sizeHint" stdset="0">
           <size>
@@ -1385,7 +1385,7 @@
        <item>
         <layout class="QHBoxLayout" name="horizontalLayout">
          <property name="sizeConstraint">
-          <enum>QLayout::SizeConstraint::SetDefaultConstraint</enum>
+          <enum>QLayout::SetDefaultConstraint</enum>
          </property>
          <item>
           <widget class="QLabel" name="label_157">
@@ -1409,7 +1409,7 @@
          <item>
           <spacer name="horizontalSpacer_4">
            <property name="orientation">
-            <enum>Qt::Orientation::Vertical</enum>
+            <enum>Qt::Vertical</enum>
            </property>
            <property name="sizeHint" stdset="0">
             <size>
@@ -1474,7 +1474,7 @@
          <item>
           <spacer name="horizontalSpacer_5">
            <property name="orientation">
-            <enum>Qt::Orientation::Vertical</enum>
+            <enum>Qt::Vertical</enum>
            </property>
            <property name="sizeHint" stdset="0">
             <size>
@@ -2153,7 +2153,7 @@
        <item>
         <layout class="QHBoxLayout" name="horizontalLayout_2" stretch="0,0,0,0,0,0">
          <property name="sizeConstraint">
-          <enum>QLayout::SizeConstraint::SetDefaultConstraint</enum>
+          <enum>QLayout::SetDefaultConstraint</enum>
          </property>
          <item>
           <widget class="QCheckBox" name="checkB_PAR_54_2">
@@ -2177,7 +2177,7 @@
          <item>
           <spacer name="horizontalSpacer_9">
            <property name="orientation">
-            <enum>Qt::Orientation::Vertical</enum>
+            <enum>Qt::Vertical</enum>
            </property>
            <property name="sizeHint" stdset="0">
             <size>
@@ -2320,7 +2320,7 @@
          <item>
           <spacer name="horizontalSpacer_11">
            <property name="orientation">
-            <enum>Qt::Orientation::Vertical</enum>
+            <enum>Qt::Vertical</enum>
            </property>
            <property name="sizeHint" stdset="0">
             <size>
@@ -2343,7 +2343,7 @@
          <item>
           <spacer name="horizontalSpacer_12">
            <property name="orientation">
-            <enum>Qt::Orientation::Vertical</enum>
+            <enum>Qt::Vertical</enum>
            </property>
            <property name="sizeHint" stdset="0">
             <size>
@@ -2356,7 +2356,67 @@
          <item>
           <spacer name="horizontalSpacer_16">
            <property name="orientation">
-            <enum>Qt::Orientation::Vertical</enum>
+            <enum>Qt::Vertical</enum>
+           </property>
+           <property name="sizeHint" stdset="0">
+            <size>
+             <width>40</width>
+             <height>20</height>
+            </size>
+           </property>
+          </spacer>
+         </item>
+         <item>
+          <widget class="QLabel" name="label_deltaPeriod">
+           <property name="sizePolicy">
+            <sizepolicy hsizetype="Maximum" vsizetype="Preferred">
+             <horstretch>0</horstretch>
+             <verstretch>0</verstretch>
+            </sizepolicy>
+           </property>
+           <property name="text">
+            <string>DELTA period (deg)</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QComboBox" name="cB_deltaPeriod">
+           <property name="sizePolicy">
+            <sizepolicy hsizetype="Maximum" vsizetype="Fixed">
+             <horstretch>0</horstretch>
+             <verstretch>0</verstretch>
+            </sizepolicy>
+           </property>
+           <property name="toolTip">
+            <string>Period of DELTA of the ellipsometer used for the loaded measurements.
+360: the instrument measures DELTA over the whole turn, as the VASE with the AutoRetarder.
+0-180 (cos): it measures cos(DELTA) only, as the VASE without the AutoRetarder: DELTA and -DELTA are the same.
+180: DELTA and DELTA+180 are the same for the instrument.</string>
+           </property>
+           <property name="currentIndex">
+            <number>1</number>
+           </property>
+           <item>
+            <property name="text">
+             <string>180</string>
+            </property>
+           </item>
+           <item>
+            <property name="text">
+             <string>360</string>
+            </property>
+           </item>
+           <item>
+            <property name="text">
+             <string>0-180 (cos)</string>
+            </property>
+           </item>
+          </widget>
+         </item>
+         <item>
+          <spacer name="horizontalSpacer_deltaPeriod">
+           <property name="orientation">
+            <enum>Qt::Vertical</enum>
            </property>
            <property name="sizeHint" stdset="0">
             <size>
@@ -2799,7 +2859,7 @@
        <item>
         <layout class="QHBoxLayout" name="horizontalLayout_20">
          <property name="sizeConstraint">
-          <enum>QLayout::SizeConstraint::SetDefaultConstraint</enum>
+          <enum>QLayout::SetDefaultConstraint</enum>
          </property>
          <item>
           <widget class="QLabel" name="label_161">
@@ -2952,7 +3012,7 @@
          <item>
           <spacer name="horizontalSpacer_3">
            <property name="orientation">
-            <enum>Qt::Orientation::Vertical</enum>
+            <enum>Qt::Vertical</enum>
            </property>
            <property name="sizeHint" stdset="0">
             <size>
@@ -3122,10 +3182,10 @@
          <item>
           <spacer name="horizontalSpacer_2">
            <property name="orientation">
-            <enum>Qt::Orientation::Vertical</enum>
+            <enum>Qt::Vertical</enum>
            </property>
            <property name="sizeType">
-            <enum>QSizePolicy::Policy::Fixed</enum>
+            <enum>QSizePolicy::Fixed</enum>
            </property>
            <property name="sizeHint" stdset="0">
             <size>
@@ -3151,7 +3211,7 @@
          <item>
           <spacer name="horizontalSpacer">
            <property name="orientation">
-            <enum>Qt::Orientation::Vertical</enum>
+            <enum>Qt::Vertical</enum>
            </property>
            <property name="sizeHint" stdset="0">
             <size>
@@ -3203,7 +3263,7 @@
          <item>
           <spacer name="horizontalSpacer_81">
            <property name="orientation">
-            <enum>Qt::Orientation::Vertical</enum>
+            <enum>Qt::Vertical</enum>
            </property>
            <property name="sizeHint" stdset="0">
             <size>
@@ -3248,7 +3308,7 @@
          <item>
           <spacer name="horizontalSpacer_7">
            <property name="orientation">
-            <enum>Qt::Orientation::Vertical</enum>
+            <enum>Qt::Vertical</enum>
            </property>
            <property name="sizeHint" stdset="0">
             <size>
@@ -3269,10 +3329,10 @@
           </sizepolicy>
          </property>
          <property name="verticalScrollBarPolicy">
-          <enum>Qt::ScrollBarPolicy::ScrollBarAsNeeded</enum>
+          <enum>Qt::ScrollBarAsNeeded</enum>
          </property>
          <property name="horizontalScrollBarPolicy">
-          <enum>Qt::ScrollBarPolicy::ScrollBarAsNeeded</enum>
+          <enum>Qt::ScrollBarAsNeeded</enum>
          </property>
          <property name="widgetResizable">
           <bool>true</bool>
@@ -3282,8 +3342,8 @@
            <rect>
             <x>0</x>
             <y>0</y>
-            <width>1264</width>
-            <height>369</height>
+            <width>1277</width>
+            <height>387</height>
            </rect>
           </property>
           <layout class="QGridLayout" name="gridLayout_8">
@@ -3312,7 +3372,23 @@
              </property>
             </widget>
            </item>
-           <item row="1" column="11">
+<item row="0" column="8">
+            <widget class="QLabel" name="label_conformal">
+             <property name="sizePolicy">
+              <sizepolicy hsizetype="Minimum" vsizetype="MinimumExpanding">
+               <horstretch>0</horstretch>
+               <verstretch>0</verstretch>
+              </sizepolicy>
+             </property>
+             <property name="toolTip">
+              <string>Layer conformal to the one below: its roughness is forced to 0 and its thickness is kept fixed</string>
+             </property>
+             <property name="text">
+              <string>conf</string>
+             </property>
+            </widget>
+           </item>
+                      <item row="1" column="12">
             <widget class="QDoubleSpinBox" name="dSB_PM_31_1">
              <property name="enabled">
               <bool>false</bool>
@@ -3340,7 +3416,7 @@
              </property>
             </widget>
            </item>
-           <item row="6" column="9">
+           <item row="6" column="10">
             <widget class="QDoubleSpinBox" name="dSB_PM_66_1">
              <property name="enabled">
               <bool>false</bool>
@@ -3365,7 +3441,7 @@
              </property>
             </widget>
            </item>
-           <item row="5" column="12">
+           <item row="5" column="13">
             <widget class="QDoubleSpinBox" name="dSB_PM_45_1">
              <property name="enabled">
               <bool>false</bool>
@@ -3415,7 +3491,7 @@
              </property>
             </widget>
            </item>
-           <item row="1" column="8">
+           <item row="1" column="9">
             <widget class="QDoubleSpinBox" name="dSB_PM_11_1">
              <property name="enabled">
               <bool>false</bool>
@@ -3487,7 +3563,7 @@
              </property>
             </widget>
            </item>
-           <item row="9" column="8">
+           <item row="9" column="9">
             <widget class="QDoubleSpinBox" name="dSB_PM_19_1">
              <property name="enabled">
               <bool>false</bool>
@@ -3515,7 +3591,7 @@
              </property>
             </widget>
            </item>
-           <item row="3" column="8">
+           <item row="3" column="9">
             <widget class="QDoubleSpinBox" name="dSB_PM_13_1">
              <property name="enabled">
               <bool>false</bool>
@@ -3543,7 +3619,7 @@
              </property>
             </widget>
            </item>
-           <item row="4" column="8">
+           <item row="4" column="9">
             <widget class="QDoubleSpinBox" name="dSB_PM_14_1">
              <property name="enabled">
               <bool>false</bool>
@@ -3615,7 +3691,7 @@
              </property>
             </widget>
            </item>
-           <item row="0" column="11">
+           <item row="0" column="12">
             <widget class="QLabel" name="label_13">
              <property name="sizePolicy">
               <sizepolicy hsizetype="Minimum" vsizetype="MinimumExpanding">
@@ -3696,7 +3772,7 @@
              </item>
             </widget>
            </item>
-           <item row="2" column="11">
+           <item row="2" column="12">
             <widget class="QDoubleSpinBox" name="dSB_PM_32_1">
              <property name="enabled">
               <bool>false</bool>
@@ -3768,7 +3844,7 @@
              </property>
             </widget>
            </item>
-           <item row="5" column="10">
+           <item row="5" column="11">
             <widget class="QDoubleSpinBox" name="dSB_PM_25_1">
              <property name="enabled">
               <bool>false</bool>
@@ -3796,7 +3872,7 @@
              </property>
             </widget>
            </item>
-           <item row="7" column="10">
+           <item row="7" column="11">
             <widget class="QDoubleSpinBox" name="dSB_PM_27_1">
              <property name="enabled">
               <bool>false</bool>
@@ -3824,7 +3900,7 @@
              </property>
             </widget>
            </item>
-           <item row="8" column="13">
+           <item row="8" column="14">
             <widget class="QComboBox" name="comB_PAR_58_1">
              <property name="enabled">
               <bool>false</bool>
@@ -3932,7 +4008,7 @@
              </property>
             </widget>
            </item>
-           <item row="3" column="10">
+           <item row="3" column="11">
             <widget class="QDoubleSpinBox" name="dSB_PM_23_1">
              <property name="enabled">
               <bool>false</bool>
@@ -3960,7 +4036,7 @@
              </property>
             </widget>
            </item>
-           <item row="4" column="12">
+           <item row="4" column="13">
             <widget class="QDoubleSpinBox" name="dSB_PM_44_1">
              <property name="enabled">
               <bool>false</bool>
@@ -3988,7 +4064,7 @@
              </property>
             </widget>
            </item>
-           <item row="4" column="10">
+           <item row="4" column="11">
             <widget class="QDoubleSpinBox" name="dSB_PM_24_1">
              <property name="enabled">
               <bool>false</bool>
@@ -4016,7 +4092,7 @@
              </property>
             </widget>
            </item>
-           <item row="2" column="9">
+           <item row="2" column="10">
             <widget class="QDoubleSpinBox" name="dSB_PM_62_1">
              <property name="enabled">
               <bool>false</bool>
@@ -4041,7 +4117,7 @@
              </property>
             </widget>
            </item>
-           <item row="4" column="11">
+           <item row="4" column="12">
             <widget class="QDoubleSpinBox" name="dSB_PM_34_1">
              <property name="enabled">
               <bool>false</bool>
@@ -4091,7 +4167,7 @@
              </property>
             </widget>
            </item>
-           <item row="0" column="12">
+           <item row="0" column="13">
             <widget class="QLabel" name="label_14">
              <property name="sizePolicy">
               <sizepolicy hsizetype="Minimum" vsizetype="MinimumExpanding">
@@ -4179,7 +4255,7 @@
              </property>
             </widget>
            </item>
-           <item row="5" column="13">
+           <item row="5" column="14">
             <widget class="QComboBox" name="comB_PAR_55_1">
              <property name="enabled">
               <bool>false</bool>
@@ -4243,7 +4319,7 @@
              </item>
             </widget>
            </item>
-           <item row="7" column="8">
+           <item row="7" column="9">
             <widget class="QDoubleSpinBox" name="dSB_PM_17_1">
              <property name="enabled">
               <bool>false</bool>
@@ -4321,7 +4397,7 @@
              </item>
             </widget>
            </item>
-           <item row="6" column="10">
+           <item row="6" column="11">
             <widget class="QDoubleSpinBox" name="dSB_PM_26_1">
              <property name="enabled">
               <bool>false</bool>
@@ -4349,7 +4425,7 @@
              </property>
             </widget>
            </item>
-           <item row="8" column="9">
+           <item row="8" column="10">
             <widget class="QDoubleSpinBox" name="dSB_PM_68_1">
              <property name="enabled">
               <bool>false</bool>
@@ -4374,7 +4450,7 @@
              </property>
             </widget>
            </item>
-           <item row="7" column="9">
+           <item row="7" column="10">
             <widget class="QDoubleSpinBox" name="dSB_PM_67_1">
              <property name="enabled">
               <bool>false</bool>
@@ -4421,7 +4497,7 @@
              </property>
             </widget>
            </item>
-           <item row="1" column="9">
+           <item row="1" column="10">
             <widget class="QDoubleSpinBox" name="dSB_PM_61_1">
              <property name="enabled">
               <bool>false</bool>
@@ -4446,7 +4522,7 @@
              </property>
             </widget>
            </item>
-           <item row="5" column="11">
+           <item row="5" column="12">
             <widget class="QDoubleSpinBox" name="dSB_PM_35_1">
              <property name="enabled">
               <bool>false</bool>
@@ -4474,7 +4550,7 @@
              </property>
             </widget>
            </item>
-           <item row="3" column="11">
+           <item row="3" column="12">
             <widget class="QDoubleSpinBox" name="dSB_PM_33_1">
              <property name="enabled">
               <bool>false</bool>
@@ -4502,7 +4578,7 @@
              </property>
             </widget>
            </item>
-           <item row="0" column="13">
+           <item row="0" column="14">
             <widget class="QLabel" name="label_15">
              <property name="sizePolicy">
               <sizepolicy hsizetype="Minimum" vsizetype="MinimumExpanding">
@@ -4549,7 +4625,7 @@
              </property>
             </widget>
            </item>
-           <item row="8" column="10">
+           <item row="8" column="11">
             <widget class="QDoubleSpinBox" name="dSB_PM_28_1">
              <property name="enabled">
               <bool>false</bool>
@@ -4577,7 +4653,7 @@
              </property>
             </widget>
            </item>
-           <item row="2" column="8">
+           <item row="2" column="9">
             <widget class="QDoubleSpinBox" name="dSB_PM_12_1">
              <property name="enabled">
               <bool>false</bool>
@@ -4605,7 +4681,7 @@
              </property>
             </widget>
            </item>
-           <item row="9" column="10">
+           <item row="9" column="11">
             <widget class="QDoubleSpinBox" name="dSB_PM_29_1">
              <property name="enabled">
               <bool>false</bool>
@@ -4633,7 +4709,7 @@
              </property>
             </widget>
            </item>
-           <item row="9" column="9">
+           <item row="9" column="10">
             <widget class="QDoubleSpinBox" name="dSB_PM_69_1">
              <property name="enabled">
               <bool>false</bool>
@@ -4686,7 +4762,7 @@
              </item>
             </widget>
            </item>
-           <item row="5" column="8">
+           <item row="5" column="9">
             <widget class="QDoubleSpinBox" name="dSB_PM_15_1">
              <property name="enabled">
               <bool>false</bool>
@@ -4714,7 +4790,7 @@
              </property>
             </widget>
            </item>
-           <item row="7" column="12">
+           <item row="7" column="13">
             <widget class="QDoubleSpinBox" name="dSB_PM_47_1">
              <property name="enabled">
               <bool>false</bool>
@@ -4742,7 +4818,7 @@
              </property>
             </widget>
            </item>
-           <item row="9" column="13">
+           <item row="9" column="14">
             <widget class="QComboBox" name="comB_PAR_59_1">
              <property name="enabled">
               <bool>false</bool>
@@ -4806,7 +4882,7 @@
              </item>
             </widget>
            </item>
-           <item row="0" column="9">
+           <item row="0" column="10">
             <widget class="QLabel" name="label_144">
              <property name="sizePolicy">
               <sizepolicy hsizetype="Minimum" vsizetype="MinimumExpanding">
@@ -4831,7 +4907,7 @@
              </property>
             </widget>
            </item>
-           <item row="6" column="12">
+           <item row="6" column="13">
             <widget class="QDoubleSpinBox" name="dSB_PM_46_1">
              <property name="enabled">
               <bool>false</bool>
@@ -4881,7 +4957,7 @@
              </property>
             </widget>
            </item>
-           <item row="3" column="13">
+           <item row="3" column="14">
             <widget class="QComboBox" name="comB_PAR_53_1">
              <property name="enabled">
               <bool>false</bool>
@@ -4945,7 +5021,7 @@
              </item>
             </widget>
            </item>
-           <item row="2" column="13">
+           <item row="2" column="14">
             <widget class="QComboBox" name="comB_PAR_52_1">
              <property name="enabled">
               <bool>false</bool>
@@ -5009,7 +5085,7 @@
              </item>
             </widget>
            </item>
-           <item row="2" column="10">
+           <item row="2" column="11">
             <widget class="QDoubleSpinBox" name="dSB_PM_22_1">
              <property name="enabled">
               <bool>false</bool>
@@ -5037,7 +5113,7 @@
              </property>
             </widget>
            </item>
-           <item row="4" column="9">
+           <item row="4" column="10">
             <widget class="QDoubleSpinBox" name="dSB_PM_64_1">
              <property name="enabled">
               <bool>false</bool>
@@ -5062,7 +5138,7 @@
              </property>
             </widget>
            </item>
-           <item row="6" column="13">
+           <item row="6" column="14">
             <widget class="QComboBox" name="comB_PAR_56_1">
              <property name="enabled">
               <bool>false</bool>
@@ -5154,7 +5230,7 @@
              </item>
             </widget>
            </item>
-           <item row="4" column="13">
+           <item row="4" column="14">
             <widget class="QComboBox" name="comB_PAR_54_1">
              <property name="enabled">
               <bool>false</bool>
@@ -5325,7 +5401,7 @@
              </item>
             </widget>
            </item>
-           <item row="7" column="13">
+           <item row="7" column="14">
             <widget class="QComboBox" name="comB_PAR_57_1">
              <property name="enabled">
               <bool>false</bool>
@@ -5417,7 +5493,7 @@
              </item>
             </widget>
            </item>
-           <item row="3" column="12">
+           <item row="3" column="13">
             <widget class="QDoubleSpinBox" name="dSB_PM_43_1">
              <property name="enabled">
               <bool>false</bool>
@@ -5445,7 +5521,7 @@
              </property>
             </widget>
            </item>
-           <item row="8" column="11">
+           <item row="8" column="12">
             <widget class="QDoubleSpinBox" name="dSB_PM_38_1">
              <property name="enabled">
               <bool>false</bool>
@@ -5473,7 +5549,7 @@
              </property>
             </widget>
            </item>
-           <item row="0" column="10">
+           <item row="0" column="11">
             <widget class="QLabel" name="label_12">
              <property name="sizePolicy">
               <sizepolicy hsizetype="Minimum" vsizetype="MinimumExpanding">
@@ -5498,7 +5574,7 @@
              </property>
             </widget>
            </item>
-           <item row="8" column="12">
+           <item row="8" column="13">
             <widget class="QDoubleSpinBox" name="dSB_PM_48_1">
              <property name="enabled">
               <bool>false</bool>
@@ -5548,7 +5624,7 @@
              </property>
             </widget>
            </item>
-           <item row="2" column="12">
+           <item row="2" column="13">
             <widget class="QDoubleSpinBox" name="dSB_PM_42_1">
              <property name="enabled">
               <bool>false</bool>
@@ -5576,7 +5652,7 @@
              </property>
             </widget>
            </item>
-           <item row="6" column="11">
+           <item row="6" column="12">
             <widget class="QDoubleSpinBox" name="dSB_PM_36_1">
              <property name="enabled">
               <bool>false</bool>
@@ -5604,7 +5680,7 @@
              </property>
             </widget>
            </item>
-           <item row="8" column="8">
+           <item row="8" column="9">
             <widget class="QDoubleSpinBox" name="dSB_PM_18_1">
              <property name="enabled">
               <bool>false</bool>
@@ -5726,7 +5802,7 @@
              </item>
             </widget>
            </item>
-           <item row="9" column="11">
+           <item row="9" column="12">
             <widget class="QDoubleSpinBox" name="dSB_PM_39_1">
              <property name="enabled">
               <bool>false</bool>
@@ -5798,7 +5874,7 @@
              </property>
             </widget>
            </item>
-           <item row="1" column="13">
+           <item row="1" column="14">
             <widget class="QComboBox" name="comB_PAR_51_1">
              <property name="enabled">
               <bool>false</bool>
@@ -5884,7 +5960,7 @@
              </property>
             </widget>
            </item>
-           <item row="0" column="8">
+           <item row="0" column="9">
             <widget class="QLabel" name="label_11">
              <property name="sizePolicy">
               <sizepolicy hsizetype="Minimum" vsizetype="MinimumExpanding">
@@ -5997,7 +6073,7 @@
              </property>
             </widget>
            </item>
-           <item row="1" column="10">
+           <item row="1" column="11">
             <widget class="QDoubleSpinBox" name="dSB_PM_21_1">
              <property name="enabled">
               <bool>false</bool>
@@ -6072,7 +6148,7 @@
              </property>
             </widget>
            </item>
-           <item row="5" column="9">
+           <item row="5" column="10">
             <widget class="QDoubleSpinBox" name="dSB_PM_65_1">
              <property name="enabled">
               <bool>false</bool>
@@ -6213,7 +6289,7 @@
              </property>
             </widget>
            </item>
-           <item row="9" column="12">
+           <item row="9" column="13">
             <widget class="QDoubleSpinBox" name="dSB_PM_49_1">
              <property name="enabled">
               <bool>false</bool>
@@ -6241,7 +6317,7 @@
              </property>
             </widget>
            </item>
-           <item row="1" column="12">
+           <item row="1" column="13">
             <widget class="QDoubleSpinBox" name="dSB_PM_41_1">
              <property name="enabled">
               <bool>false</bool>
@@ -6269,7 +6345,7 @@
              </property>
             </widget>
            </item>
-           <item row="3" column="9">
+           <item row="3" column="10">
             <widget class="QDoubleSpinBox" name="dSB_PM_63_1">
              <property name="enabled">
               <bool>false</bool>
@@ -6294,7 +6370,7 @@
              </property>
             </widget>
            </item>
-           <item row="7" column="11">
+           <item row="7" column="12">
             <widget class="QDoubleSpinBox" name="dSB_PM_37_1">
              <property name="enabled">
               <bool>false</bool>
@@ -6325,7 +6401,7 @@
              </property>
             </widget>
            </item>
-           <item row="6" column="8">
+           <item row="6" column="9">
             <widget class="QDoubleSpinBox" name="dSB_PM_16_1">
              <property name="enabled">
               <bool>false</bool>
@@ -6394,7 +6470,7 @@
               </sizepolicy>
              </property>
              <property name="decimals">
-              <number>4</number>
+              <number>8</number>
              </property>
              <property name="maximum">
               <double>1.000000000000000</double>
@@ -6416,7 +6492,7 @@
               </sizepolicy>
              </property>
              <property name="decimals">
-              <number>4</number>
+              <number>8</number>
              </property>
              <property name="maximum">
               <double>1.000000000000000</double>
@@ -6438,7 +6514,7 @@
               </sizepolicy>
              </property>
              <property name="decimals">
-              <number>4</number>
+              <number>8</number>
              </property>
              <property name="maximum">
               <double>1.000000000000000</double>
@@ -6460,7 +6536,7 @@
               </sizepolicy>
              </property>
              <property name="decimals">
-              <number>4</number>
+              <number>8</number>
              </property>
              <property name="maximum">
               <double>1.000000000000000</double>
@@ -6482,7 +6558,7 @@
               </sizepolicy>
              </property>
              <property name="decimals">
-              <number>4</number>
+              <number>8</number>
              </property>
              <property name="maximum">
               <double>1.000000000000000</double>
@@ -6504,7 +6580,7 @@
               </sizepolicy>
              </property>
              <property name="decimals">
-              <number>4</number>
+              <number>8</number>
              </property>
              <property name="maximum">
               <double>1.000000000000000</double>
@@ -6526,7 +6602,7 @@
               </sizepolicy>
              </property>
              <property name="decimals">
-              <number>4</number>
+              <number>8</number>
              </property>
              <property name="maximum">
               <double>1.000000000000000</double>
@@ -6548,7 +6624,7 @@
               </sizepolicy>
              </property>
              <property name="decimals">
-              <number>4</number>
+              <number>8</number>
              </property>
              <property name="maximum">
               <double>1.000000000000000</double>
@@ -6570,7 +6646,7 @@
               </sizepolicy>
              </property>
              <property name="decimals">
-              <number>4</number>
+              <number>8</number>
              </property>
              <property name="maximum">
               <double>1.000000000000000</double>
@@ -6657,7 +6733,7 @@
          <item>
           <spacer name="horizontalSpacer_nmat">
            <property name="orientation">
-            <enum>Qt::Orientation::Vertical</enum>
+            <enum>Qt::Vertical</enum>
            </property>
            <property name="sizeHint" stdset="0">
             <size>
@@ -6678,10 +6754,10 @@
           </sizepolicy>
          </property>
          <property name="verticalScrollBarPolicy">
-          <enum>Qt::ScrollBarPolicy::ScrollBarAsNeeded</enum>
+          <enum>Qt::ScrollBarAsNeeded</enum>
          </property>
          <property name="horizontalScrollBarPolicy">
-          <enum>Qt::ScrollBarPolicy::ScrollBarAsNeeded</enum>
+          <enum>Qt::ScrollBarAsNeeded</enum>
          </property>
          <property name="widgetResizable">
           <bool>true</bool>
@@ -6691,8 +6767,8 @@
            <rect>
             <x>0</x>
             <y>0</y>
-            <width>1285</width>
-            <height>361</height>
+            <width>1277</width>
+            <height>387</height>
            </rect>
           </property>
           <layout class="QGridLayout" name="gridLayout_11">
@@ -12639,7 +12715,7 @@
        <item>
         <layout class="QHBoxLayout" name="horizontalLayout_36">
          <property name="sizeConstraint">
-          <enum>QLayout::SizeConstraint::SetDefaultConstraint</enum>
+          <enum>QLayout::SetDefaultConstraint</enum>
          </property>
          <item>
           <widget class="QComboBox" name="cB_cnk1a">
@@ -12893,7 +12969,7 @@
          <item>
           <spacer name="horizontalSpacer_6">
            <property name="orientation">
-            <enum>Qt::Orientation::Vertical</enum>
+            <enum>Qt::Vertical</enum>
            </property>
            <property name="sizeHint" stdset="0">
             <size>
@@ -13129,7 +13205,7 @@
          <item>
           <spacer name="horizontalSpacer_97">
            <property name="orientation">
-            <enum>Qt::Orientation::Vertical</enum>
+            <enum>Qt::Vertical</enum>
            </property>
            <property name="sizeHint" stdset="0">
             <size>
@@ -13260,7 +13336,7 @@
          <item>
           <spacer name="horizontalSpacer_15">
            <property name="orientation">
-            <enum>Qt::Orientation::Vertical</enum>
+            <enum>Qt::Vertical</enum>
            </property>
            <property name="sizeHint" stdset="0">
             <size>
@@ -13289,7 +13365,7 @@
        <item>
         <layout class="QGridLayout" name="gridLayout_2" columnstretch="0,0,0,0,0,0,0,0,0,0,0,0">
          <property name="sizeConstraint">
-          <enum>QLayout::SizeConstraint::SetDefaultConstraint</enum>
+          <enum>QLayout::SetDefaultConstraint</enum>
          </property>
          <item row="3" column="1">
           <widget class="QComboBox" name="cBpm_111_1">
@@ -13527,7 +13603,7 @@
             </size>
            </property>
            <property name="layoutDirection">
-            <enum>Qt::LayoutDirection::LeftToRight</enum>
+            <enum>Qt::LeftToRight</enum>
            </property>
            <property name="text">
             <string>19</string>
@@ -13549,7 +13625,7 @@
             </size>
            </property>
            <property name="layoutDirection">
-            <enum>Qt::LayoutDirection::LeftToRight</enum>
+            <enum>Qt::LeftToRight</enum>
            </property>
            <property name="text">
             <string>10</string>
@@ -13766,7 +13842,7 @@
             </size>
            </property>
            <property name="layoutDirection">
-            <enum>Qt::LayoutDirection::LeftToRight</enum>
+            <enum>Qt::LeftToRight</enum>
            </property>
            <property name="text">
             <string>12</string>
@@ -13807,7 +13883,7 @@
             </size>
            </property>
            <property name="layoutDirection">
-            <enum>Qt::LayoutDirection::LeftToRight</enum>
+            <enum>Qt::LeftToRight</enum>
            </property>
            <property name="text">
             <string>4</string>
@@ -13829,7 +13905,7 @@
             </size>
            </property>
            <property name="layoutDirection">
-            <enum>Qt::LayoutDirection::LeftToRight</enum>
+            <enum>Qt::LeftToRight</enum>
            </property>
            <property name="text">
             <string>1</string>
@@ -13895,7 +13971,7 @@
             </size>
            </property>
            <property name="layoutDirection">
-            <enum>Qt::LayoutDirection::LeftToRight</enum>
+            <enum>Qt::LeftToRight</enum>
            </property>
            <property name="text">
             <string>17</string>
@@ -14024,7 +14100,7 @@
             </size>
            </property>
            <property name="layoutDirection">
-            <enum>Qt::LayoutDirection::LeftToRight</enum>
+            <enum>Qt::LeftToRight</enum>
            </property>
            <property name="text">
             <string>16</string>
@@ -14134,7 +14210,7 @@
             </size>
            </property>
            <property name="layoutDirection">
-            <enum>Qt::LayoutDirection::LeftToRight</enum>
+            <enum>Qt::LeftToRight</enum>
            </property>
            <property name="text">
             <string>8</string>
@@ -14178,7 +14254,7 @@
             </size>
            </property>
            <property name="layoutDirection">
-            <enum>Qt::LayoutDirection::LeftToRight</enum>
+            <enum>Qt::LeftToRight</enum>
            </property>
            <property name="text">
             <string>15</string>
@@ -14200,7 +14276,7 @@
             </size>
            </property>
            <property name="layoutDirection">
-            <enum>Qt::LayoutDirection::LeftToRight</enum>
+            <enum>Qt::LeftToRight</enum>
            </property>
            <property name="text">
             <string>6</string>
@@ -14471,7 +14547,7 @@
             </size>
            </property>
            <property name="layoutDirection">
-            <enum>Qt::LayoutDirection::LeftToRight</enum>
+            <enum>Qt::LeftToRight</enum>
            </property>
            <property name="text">
             <string>13</string>
@@ -14702,7 +14778,7 @@
             </size>
            </property>
            <property name="layoutDirection">
-            <enum>Qt::LayoutDirection::LeftToRight</enum>
+            <enum>Qt::LeftToRight</enum>
            </property>
            <property name="text">
             <string>14</string>
@@ -14831,7 +14907,7 @@
             </size>
            </property>
            <property name="layoutDirection">
-            <enum>Qt::LayoutDirection::LeftToRight</enum>
+            <enum>Qt::LeftToRight</enum>
            </property>
            <property name="text">
             <string>5</string>
@@ -15291,7 +15367,7 @@
             </size>
            </property>
            <property name="layoutDirection">
-            <enum>Qt::LayoutDirection::LeftToRight</enum>
+            <enum>Qt::LeftToRight</enum>
            </property>
            <property name="text">
             <string>11</string>
@@ -15424,7 +15500,7 @@
             </size>
            </property>
            <property name="layoutDirection">
-            <enum>Qt::LayoutDirection::LeftToRight</enum>
+            <enum>Qt::LeftToRight</enum>
            </property>
            <property name="text">
             <string>20</string>
@@ -15446,7 +15522,7 @@
             </size>
            </property>
            <property name="layoutDirection">
-            <enum>Qt::LayoutDirection::LeftToRight</enum>
+            <enum>Qt::LeftToRight</enum>
            </property>
            <property name="text">
             <string>9</string>
@@ -15556,7 +15632,7 @@
             </size>
            </property>
            <property name="layoutDirection">
-            <enum>Qt::LayoutDirection::LeftToRight</enum>
+            <enum>Qt::LeftToRight</enum>
            </property>
            <property name="text">
             <string>3</string>
@@ -15657,7 +15733,7 @@
             </size>
            </property>
            <property name="layoutDirection">
-            <enum>Qt::LayoutDirection::LeftToRight</enum>
+            <enum>Qt::LeftToRight</enum>
            </property>
            <property name="text">
             <string>2</string>
@@ -15727,7 +15803,7 @@
             </size>
            </property>
            <property name="layoutDirection">
-            <enum>Qt::LayoutDirection::LeftToRight</enum>
+            <enum>Qt::LeftToRight</enum>
            </property>
            <property name="text">
             <string>7</string>
@@ -15888,7 +15964,7 @@
             </size>
            </property>
            <property name="layoutDirection">
-            <enum>Qt::LayoutDirection::LeftToRight</enum>
+            <enum>Qt::LeftToRight</enum>
            </property>
            <property name="text">
             <string>18</string>
@@ -16324,7 +16400,7 @@
                  </sizepolicy>
                 </property>
                 <property name="text">
-                 <string>D/Err RMS</string>
+                 <string>RMS((sim-exp)/err)</string>
                 </property>
                </widget>
               </item>
@@ -17694,7 +17770,7 @@
            <item>
             <spacer name="verticalSpacer_7">
              <property name="orientation">
-              <enum>Qt::Orientation::Vertical</enum>
+              <enum>Qt::Vertical</enum>
              </property>
              <property name="sizeHint" stdset="0">
               <size>
@@ -17807,7 +17883,7 @@
                 <item>
                  <spacer name="horizontalSpacer_13">
                   <property name="orientation">
-                   <enum>Qt::Orientation::Vertical</enum>
+                   <enum>Qt::Vertical</enum>
                   </property>
                   <property name="sizeHint" stdset="0">
                    <size>
@@ -17827,7 +17903,7 @@
                 <item>
                  <spacer name="horizontalSpacer_14">
                   <property name="orientation">
-                   <enum>Qt::Orientation::Vertical</enum>
+                   <enum>Qt::Vertical</enum>
                   </property>
                   <property name="sizeHint" stdset="0">
                    <size>
@@ -18003,7 +18079,7 @@
            <item>
             <spacer name="verticalSpacer_6">
              <property name="orientation">
-              <enum>Qt::Orientation::Vertical</enum>
+              <enum>Qt::Vertical</enum>
              </property>
              <property name="sizeHint" stdset="0">
               <size>
@@ -18145,7 +18221,7 @@
                 <item>
                  <layout class="QGridLayout" name="gridLayout_5">
                   <property name="sizeConstraint">
-                   <enum>QLayout::SizeConstraint::SetDefaultConstraint</enum>
+                   <enum>QLayout::SetDefaultConstraint</enum>
                   </property>
                   <item row="4" column="0">
                    <widget class="QCheckBox" name="checkB_mis9_3">
@@ -18874,7 +18950,7 @@
            <item>
             <spacer name="verticalSpacer">
              <property name="orientation">
-              <enum>Qt::Orientation::Vertical</enum>
+              <enum>Qt::Vertical</enum>
              </property>
              <property name="sizeHint" stdset="0">
               <size>
@@ -18935,7 +19011,7 @@
            <item>
             <spacer name="verticalSpacer_2">
              <property name="orientation">
-              <enum>Qt::Orientation::Vertical</enum>
+              <enum>Qt::Vertical</enum>
              </property>
              <property name="sizeHint" stdset="0">
               <size>
@@ -19125,7 +19201,7 @@
               <item>
                <spacer name="verticalSpacer_3">
                 <property name="orientation">
-                 <enum>Qt::Orientation::Vertical</enum>
+                 <enum>Qt::Vertical</enum>
                 </property>
                 <property name="sizeHint" stdset="0">
                  <size>
@@ -19141,7 +19217,7 @@
            <item>
             <spacer name="verticalSpacer_5">
              <property name="orientation">
-              <enum>Qt::Orientation::Vertical</enum>
+              <enum>Qt::Vertical</enum>
              </property>
              <property name="sizeHint" stdset="0">
               <size>
@@ -19333,7 +19409,7 @@
            <item>
             <spacer name="verticalSpacer_8">
              <property name="orientation">
-              <enum>Qt::Orientation::Vertical</enum>
+              <enum>Qt::Vertical</enum>
              </property>
              <property name="sizeHint" stdset="0">
               <size>
@@ -19518,7 +19594,7 @@
             <item>
              <spacer name="verticalSpacer_9">
               <property name="orientation">
-               <enum>Qt::Orientation::Vertical</enum>
+               <enum>Qt::Vertical</enum>
               </property>
               <property name="sizeHint" stdset="0">
                <size>
@@ -19624,7 +19700,7 @@
                  </sizepolicy>
                 </property>
                 <property name="layoutDirection">
-                 <enum>Qt::LayoutDirection::LeftToRight</enum>
+                 <enum>Qt::LeftToRight</enum>
                 </property>
                 <property name="text">
                  <string>14</string>
@@ -19680,7 +19756,7 @@
                  </sizepolicy>
                 </property>
                 <property name="layoutDirection">
-                 <enum>Qt::LayoutDirection::LeftToRight</enum>
+                 <enum>Qt::LeftToRight</enum>
                 </property>
                 <property name="text">
                  <string>12</string>
@@ -19772,7 +19848,7 @@
                  </sizepolicy>
                 </property>
                 <property name="layoutDirection">
-                 <enum>Qt::LayoutDirection::LeftToRight</enum>
+                 <enum>Qt::LeftToRight</enum>
                 </property>
                 <property name="text">
                  <string>17</string>
@@ -19791,7 +19867,7 @@
                  </sizepolicy>
                 </property>
                 <property name="layoutDirection">
-                 <enum>Qt::LayoutDirection::LeftToRight</enum>
+                 <enum>Qt::LeftToRight</enum>
                 </property>
                 <property name="text">
                  <string>13</string>
@@ -19882,7 +19958,7 @@
                  </sizepolicy>
                 </property>
                 <property name="layoutDirection">
-                 <enum>Qt::LayoutDirection::LeftToRight</enum>
+                 <enum>Qt::LeftToRight</enum>
                 </property>
                 <property name="text">
                  <string>5</string>
@@ -20339,7 +20415,7 @@
                  </sizepolicy>
                 </property>
                 <property name="layoutDirection">
-                 <enum>Qt::LayoutDirection::LeftToRight</enum>
+                 <enum>Qt::LeftToRight</enum>
                 </property>
                 <property name="text">
                  <string>1</string>
@@ -20358,7 +20434,7 @@
                  </sizepolicy>
                 </property>
                 <property name="layoutDirection">
-                 <enum>Qt::LayoutDirection::LeftToRight</enum>
+                 <enum>Qt::LeftToRight</enum>
                 </property>
                 <property name="text">
                  <string>10</string>
@@ -20396,7 +20472,7 @@
                  </sizepolicy>
                 </property>
                 <property name="layoutDirection">
-                 <enum>Qt::LayoutDirection::LeftToRight</enum>
+                 <enum>Qt::LeftToRight</enum>
                 </property>
                 <property name="text">
                  <string>2</string>
@@ -20457,7 +20533,7 @@
                  </sizepolicy>
                 </property>
                 <property name="layoutDirection">
-                 <enum>Qt::LayoutDirection::LeftToRight</enum>
+                 <enum>Qt::LeftToRight</enum>
                 </property>
                 <property name="text">
                  <string>4</string>
@@ -20549,7 +20625,7 @@
                  </sizepolicy>
                 </property>
                 <property name="layoutDirection">
-                 <enum>Qt::LayoutDirection::LeftToRight</enum>
+                 <enum>Qt::LeftToRight</enum>
                 </property>
                 <property name="text">
                  <string>11</string>
@@ -20728,7 +20804,7 @@
                  </sizepolicy>
                 </property>
                 <property name="layoutDirection">
-                 <enum>Qt::LayoutDirection::LeftToRight</enum>
+                 <enum>Qt::LeftToRight</enum>
                 </property>
                 <property name="text">
                  <string>9</string>
@@ -20785,7 +20861,7 @@
                  </sizepolicy>
                 </property>
                 <property name="layoutDirection">
-                 <enum>Qt::LayoutDirection::LeftToRight</enum>
+                 <enum>Qt::LeftToRight</enum>
                 </property>
                 <property name="text">
                  <string>6</string>
@@ -20823,7 +20899,7 @@
                  </sizepolicy>
                 </property>
                 <property name="layoutDirection">
-                 <enum>Qt::LayoutDirection::LeftToRight</enum>
+                 <enum>Qt::LeftToRight</enum>
                 </property>
                 <property name="text">
                  <string>8</string>
@@ -20842,7 +20918,7 @@
                  </sizepolicy>
                 </property>
                 <property name="layoutDirection">
-                 <enum>Qt::LayoutDirection::LeftToRight</enum>
+                 <enum>Qt::LeftToRight</enum>
                 </property>
                 <property name="text">
                  <string>3</string>
@@ -21027,7 +21103,7 @@
                  </sizepolicy>
                 </property>
                 <property name="layoutDirection">
-                 <enum>Qt::LayoutDirection::LeftToRight</enum>
+                 <enum>Qt::LeftToRight</enum>
                 </property>
                 <property name="text">
                  <string>15</string>
@@ -21046,7 +21122,7 @@
                  </sizepolicy>
                 </property>
                 <property name="layoutDirection">
-                 <enum>Qt::LayoutDirection::LeftToRight</enum>
+                 <enum>Qt::LeftToRight</enum>
                 </property>
                 <property name="text">
                  <string>16</string>
@@ -21084,7 +21160,7 @@
                  </sizepolicy>
                 </property>
                 <property name="layoutDirection">
-                 <enum>Qt::LayoutDirection::LeftToRight</enum>
+                 <enum>Qt::LeftToRight</enum>
                 </property>
                 <property name="text">
                  <string>7</string>
@@ -21204,7 +21280,7 @@
             <item>
              <spacer name="verticalSpacer_11">
               <property name="orientation">
-               <enum>Qt::Orientation::Vertical</enum>
+               <enum>Qt::Vertical</enum>
               </property>
               <property name="sizeHint" stdset="0">
                <size>
@@ -21468,7 +21544,7 @@
          <item>
           <spacer name="horizontalSpacer_18">
            <property name="orientation">
-            <enum>Qt::Orientation::Vertical</enum>
+            <enum>Qt::Vertical</enum>
            </property>
            <property name="sizeHint" stdset="0">
             <size>
@@ -21501,7 +21577,7 @@
          <item>
           <spacer name="horizontalSpacer_17">
            <property name="orientation">
-            <enum>Qt::Orientation::Vertical</enum>
+            <enum>Qt::Vertical</enum>
            </property>
            <property name="sizeHint" stdset="0">
             <size>
@@ -21605,7 +21681,7 @@
        <item>
         <spacer name="verticalSpacer_4">
          <property name="orientation">
-          <enum>Qt::Orientation::Vertical</enum>
+          <enum>Qt::Vertical</enum>
          </property>
          <property name="sizeHint" stdset="0">
           <size>
@@ -24639,10 +24715,10 @@
    <item>
     <spacer name="verticalSpacer_10">
      <property name="orientation">
-      <enum>Qt::Orientation::Vertical</enum>
+      <enum>Qt::Vertical</enum>
      </property>
      <property name="sizeType">
-      <enum>QSizePolicy::Policy::Fixed</enum>
+      <enum>QSizePolicy::Fixed</enum>
      </property>
      <property name="sizeHint" stdset="0">
       <size>

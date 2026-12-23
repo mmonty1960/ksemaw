@@ -21,6 +21,10 @@ Milestones of version history:
   v5.0   With the help of ClaudeCode, materials extended to 99 (user 1-99, special media 100-103),
          NK files extended to 99, [EXTRA_NK_V2] + [EXTRA_CNK_V2] file
          blocks, sB_nmat/sB_nnk computed from loaded data
+  v5.1   With the help of ClaudeCode, improved roughness settings
+  v5.2   With the help of ClaudeCode, roughness propagation into conformal layers
+  v6     With the help of ClaudeCode, absorption calculation in mixed coherent/incoherent layer stack,
+         emission by Kirchhoff's law, review of the fit procedures, colloquial name SEMAW
 
 
    Copyright (C) 2026  Marco Montecchi
@@ -41,7 +45,7 @@ Milestones of version history:
 
 
 /*
-//C   par[60][5] matrix where several different parameters are stored
+//C   par[50+N_LAYER_HARD_MAX+1][6] matrix where several different parameters are stored
 //C
 //C      [1][1],[1][2]........NMIN, NMAX [solution search range ]
 //C      [2][1],[2][2]........KMIN, KMAX [  "      "        "   ]
@@ -50,13 +54,13 @@ Milestones of version history:
 //C      [5][1],[5][2]........ /  ,  /
 //C      [6][1],[6][2]........TETA,  /
 //C      [7][1],[7][2]........ /  ,  /
-//C      [8][1],[8][2]........ jobtot ,  jobcurrent
-//C      [9][1],[9][2]........if 1 k>=0, if 1 nk_sim->temp from scratch
+//C      [8][1],[8][2]........ /  ,  /   [job counter: global jobtot]
+//C      [9][1],[9][2]........if 1 k>=0, /
 //C     [10][1],[10][2].......if 1 plot eps1 eps2 , if 1 no 3-points limit in ELI resampling
 //C     [11][1],[11][2].......attenuation coeff. of k by Fit#N , /
 //C     [12][1],[12][2]....... / , /
-//C     [13][1],[13][2]....... /, iDelCon (0->as computed, 1->keep connected)
-//C     [14][1],[14][2]....... ThetaEli1 , /
+//C     [13][1],[13][2]....... DELTA of the ellipsometer [180 or 360: period; -360: cos(DELTA) only; any other->360], iDelCon (0->as computed, 1->keep connected)
+//C     [14][1],[14][2]....... ThetaEli1 [combo value; angle in use: pmTe[1]] , /
 //C     [15][1],[15][2]....... ThetaEli2 , /
 //C     [16][1],[16][2]....... ThetaEli3 , /
 //C     [17][1],[17][2]....... ThetaEli4 , /
@@ -65,50 +69,50 @@ Milestones of version history:
 //C     [20][1],[20][2]....... / , /
 //C     [21][1],[21][2]....... / , /
 //C     [22][1],[22][2].......mr[0=>R absolute, 1=> R*Rrif] , Nmis enabled
-//C     [23][1],[23][2].......1 to load SF files, 1 to load ELI files  (0 no files to load)
+//C     [23][1],[23][2].......1 to load SF files, 1 to load ELI files  (-1 no files to load)
 //C     [24][1],[24][2].......IUVIR,index-lambda
 //C     [25][1],[25][2]....... / , /
 //C     [26][1],[26][2]....... / , /
 //C     [27][1],[27][2].......chi2_initial ,S1P2
 //C     [28][1] .............N discretization for computing <f[x]>
-//C            [28][2].......mwl [Ntotal wl]
+//C            [28][2].......NeV [N points of the wavelength grid]
 //C     [29][1],.............N sublayers modeling a single inhomogeneous film
 //C            [29][2]....... /
-//C     [30][1-5] ...........{/}
-//C     [31][1-    4]........{/}
-//C     [32][1-    4]........{/}
-//C     [33][1-    4]........{/}
-//C     [34][1-    4]........{/}
+//C     [30-34][1-2] ........{/}
 //C     [35][1-    4]... standard-spectrum_for_weighting , S1P2U3 , / , /
 //C
-//C     [51-60][1]      pointer to VNK (material index for each layer)
-//C         [51][2]     Nlayer [max N_LAYER_MAX=20, hard max N_LAYER_HARD_MAX=99]
+//C     [50+i][1]       pointer to VNK (material index of layer i), i=1..N_LAYER_HARD_MAX
+//C         [51][2]     Nlayer [max N_LAYER_HARD_MAX=99]
 //C         [52][2]     symmetric multilayer on the back face of the last layer of Nlayer:
-//C                     0 = no, 1 = yes
+//C                     0 = no, 1 = yes, accepted only if the last layer is a bulk
 //C         [53][2]     pointer to the unknown layer
 //C         [54][2]     type of SF spectra: specular/direct 0, hemispherical 1
 //C         [55][2]     chi2fin [last]
 //C         [56][2]     fredeg [degree of freedom]
-//C       [51-60][3]    type of layer: 1 = bulk [not coherent]
+//C       [50+i][3]     type of layer: 1 = bulk [not coherent]
 //C                                    2 = homogeneous film
 //C                                    3 = inhomogeneous film
+//C                     SaveSetting refreshes [50+i][1,3] only up to N_LAYER_MAX: the layers
+//C                     are defined by stack, which is what the engine reads
 //C       [ 1-20][3]    INSTR[20] [see below]
 //C       [21-22][3]    Delta_n , Delta_k [numerical increment]
 //C        [ 1-14][4]   DATO[1-14]
-//C        [21-35][4]   selected number of a given measurement; as an example in baseName.v2.tn is 2
+//C        [21-30][4]   selected number of a given measurement [SF 21-26, ELI 27-30];
+//C                     as an example in baseName.v2.tn is 2
 //C            [31][5]  log scale of k-plot [0->linear 1->logarithmic]
 //C            [32][5]  0->fit_n   1->fit_nk   2->fit epsi1 and epsi2
+//C                     3->fit selected experimental measurement
 //C            [33][5]  Delta & Psi units [0-> Delta(deg) Psi(deg) 1-> cos(Delta) tan (Psi)
 //C            [34][5]  N parameters displayed in dat-fit tab
 //C            [35][5]  N parameters enabled to fit
 //C
 //C      [36][1-3] Tn:    Delta/error[rms] <Experimental>  <Simulation>
 //C      [37][1-3] Tp:    Delta/error[rms] <Experimental>  <Simulation>
-//C      [38][1-    4]... WLmin_solnk, WLmax_solnk,WLmis_mis,WLmax_mis enabled
 //C        .....
 //C      [49][1-3] PSI-4: Delta/error[rms] <Experimental>  <Simulation>
+//C      [38][1-4]        also WLmin_solnk, WLmax_solnk, WLmin_mis, WLmax_mis
 //C
-//C         [36-53][5]  PPM[17]
+//C         [36-52][5]  PPM[17]
 //C
 //C
 //C        IUVIR : kind of wavelength range = 1 UV-VIS-NIR
@@ -117,22 +121,17 @@ Milestones of version history:
 //C
 //C   INSTR[20] instrument parameters saved in par:
 //C                         INSTR[i]=par[i][3]
-//C   INSTR[1] : a[deff]= efficiency of capture of back face reflection [1st order]
-//C   INSTR[2] : a[2*deff]= idem but 2nd order
+//C   INSTR[1] : a[deff]= efficiency of capture of back face reflection [1st order] (not used)
+//C   INSTR[2] : a[2*deff]= idem but 2nd order (not used)
 //C   INSTR[3] : DBK/BK= drift of SF baseline
 //C   INSTR[4] : DRcal/Rcal=relative error of reference mirror
 //C   INSTR[5] : Reading error
 //C   INSTR[6] :   "      "     not [0] or depending [1] on wavelength
-//C   INSTR[7] : cte substrate contribution to PDS signal
+//C   INSTR[7] : cte substrate contribution to PDS signal (not used)
 //C   INSTR[8] : /
 //C   INSTR[9] : /
-//C   INSTR[10]: 0<-> absolute     user is allowed to customzize the refence mirror list
-//C              1<-> RIF05
-//C              2<-> RIF06 before 5/dic/94
-//C              3<-> RIF06 after  5/dic/94
-//C              4<-> RIF05 after 18/mar/96
-//C              5<-> RIF08
-//C              6<-> RIF08 after 17/gen/2018
+//C   INSTR[10]: 0  <-> absolute
+//C              i>0<-> i-th reference mirror of referenceMirrors.txt, a list the user can customize
 //C   INSTR[11]: /
 //C   INSTR[12]: /
 //C   INSTR[13]: /
@@ -159,9 +158,10 @@ Milestones of version history:
 //C      ....
 //C       i=14: PSI_4
 //C
-//C       DATO[i] = 0 -> no measure
-//C                 1 -> the measure is loaded
-//C                 2 -> the measure is loaded and is processed
+//C       DATO[i] = -1 -> no measure, quantity enabled in simulation
+//C                  0 -> no measure
+//C                  1 -> the measure is loaded
+//C                  2 -> the measure is loaded and is processed
 //C
 //C
 //C
@@ -177,7 +177,7 @@ Milestones of version history:
 //c    pmKc[i]  k-curvature          layer i
 //c    pmRg[i]  roughness            layer i
 //c    pmSd[i]  slope_Dn/<n> in 1/eV layer i
-//c    pmNu[i]  non-uniformity (%)   layer i
+//c    pmNu[i]  non-uniformity [0-1] layer i
 //c    pmFe[j]  f-EMA fraction       material j  (index 1..N_CNK_HARD_MAX)
 //c    pmTe[j]  ThetaEli             angle j     (index 1..4)
 //c    pmOs[k]  oscillator params    (index 0..N_OSC_MAX*5)
@@ -210,7 +210,7 @@ Milestones of version history:
 //C
 //C
 //C
-//C   ppm[nparmax=17] pointer pm stored in par:
+//C   ppm[N_FIT_MAX=17] pointer pmAt stored in par:
 //C                       PPM[i]=par[35+i][5] i=1,17
 //C                       n_parameters_fit=par[35][5]
 //C
@@ -247,12 +247,12 @@ Milestones of version history:
 //C
 //C
 //C  The filenames are stored as follow:
-//C   NANK[1,..,8] : nome "mate/aa999.9" nk-known
+//C   fnk[1,..,99] : path of the nk files (canonical for every slot)
+//C   NANK[1,..,8] : nome "mate/aa999.9" nk-known (legacy: first 8 slots only)
 //C   NANK[9]      : nome "mate/aa999.9" nk-solution
 //C   NANK[10]     : nome "mate/aa999  " custom weights for mean computing
 //C   NANK[11]     : nome "mate/aa999" SF spectra
 //C   NANK[12,.,15]: nome "mate/aa999" ELI spectra
-//C   NANK[16]     : nome "mate/aa999.9" ksemaw project
 //C
 //C
 //C  The instructions on how to assign n,k values to each layer are in:
@@ -274,12 +274,11 @@ Milestones of version history:
 //C       1..7     => oscillator model (Fit# 1-7)
 //C       8..7+N   => NK file: nkMaterials[nSrc-8]  (N = N_CNK_USER_MAX = 99,
 //C                   so valid nSrc range for NK files is 8..106)
+//C       NSRC_MATREF1 (107) => same n,k of material 1
 //C
 //C   cnk[J].emaSrc < 0  => no EMA
-//C   cnk[J].emaSrc >= 0 => EMA mixture: second material = emaSrc,
+//C   cnk[J].emaSrc >= 0 => EMA mixture: second material = emaSrc (same coding of nSrc),
 //C                          fill fraction = pmFe[J][1]
-//C                          For J=1..20:  pmFe[J][1] stored in pmOs[70+J][1]
-//C                          For J=21..N_CNK_MAX: pmFe[J][1] stored directly
 //C
 //C   cnk[J].forceMode:
 //C       0 => no override
@@ -288,7 +287,7 @@ Milestones of version history:
 //C       3 => force both n and k
 //C
 //C
-//C    rxy[30][4]: managment matrix of plots
+//C    rxy[31][5]: managment matrix of plots
 //C       [J ][K]
 //C
 //C       J= 1 <-> Tnormal
@@ -342,6 +341,7 @@ Milestones of version history:
 #define _USE_MATH_DEFINES
 #include <cmath>
 #include <vector>
+#include <algorithm>
 #include <qfile.h>
 #include <qtextstream.h>
 #include <complex>
@@ -349,6 +349,9 @@ Milestones of version history:
 #include <QInputDialog>
 #include <QMessageBox>
 #include <QTimer>
+#include <QDir>
+#include <QFileInfo>
+#include <QRegularExpression>
 #include <unistd.h>
 #include <cminpack.h>
 #include <QtGlobal>
@@ -357,6 +360,10 @@ Milestones of version history:
 #include <qwt_series_data.h>
 #include <qwt_plot_grid.h>
 #include <qwt_legend.h>
+#include <qwt_plot_legenditem.h>
+#include <qwt_scale_map.h>
+#include <qwt_scale_engine.h>
+#include <qwt_text.h>
 #include <qwt_plot_item.h>
 #include <qwt_plot_marker.h>
 #include <qwt_symbol.h>
@@ -368,6 +375,7 @@ Milestones of version history:
 #include <qwt_plot_picker.h>
 #include <qwt_plot_zoomer.h>
 #include <QDateTime>
+#include <QCryptographicHash>
 #include <QPen>
 #include <QGraphicsPolygonItem>
 #include <QPolygonF>
@@ -375,6 +383,13 @@ Milestones of version history:
 #include <QApplication>
 #include <QFontInfo>
 #include <QSettings>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QProgressDialog>
+#include <QPlainTextEdit>
+#include <QFontDatabase>
+#include <QVBoxLayout>
 #include <gsl/gsl_sf_result.h>
 #include <gsl/gsl_complex_math.h>
 #include <gsl/gsl_specfunc.h>
@@ -395,7 +410,48 @@ inline int nint(double val) {
 #endif
 const double PIG=M_PI;
 const double deg2rad=PIG/180.;
-const double Dperiod=180.;//period of DELTA
+// What the ellipsometer tells of DELTA, chosen in the Load data tab: its period (deg), 180 or 360, or only its
+// cosine, as a rotating analyzer without a retarder, that gives DELTA from 0 to 180: DELTA and -DELTA are the same
+double Dperiod=360.;
+bool deltaCosOnly=false;
+const double deltaChoice[3]={180.,360.,-360.};//par[13][1] for each row of the combo
+static void chooseDelta(double choice){
+    deltaCosOnly=(nint(choice)==-360);
+    Dperiod=(nint(choice)==180) ? 180. : 360.;//360 in the projects saved before the choice, with 0 or, the oldest, a few units
+}
+// DELTA (deg) as the ellipsometer gives it
+static double deltaAsMeasured(double d){
+    return deltaCosOnly ? std::abs(std::remainder(d,360.)) : d;
+}
+// d1-d2, two values of DELTA (deg), as far as the ellipsometer tells them apart: within half a period. The one
+// comparison of DELTA of CalcMis, FSEM, FMER and SOLVE
+static double deltaDifference(double d1,double d2){
+    double d=deltaAsMeasured(d1)-deltaAsMeasured(d2);
+    return d-Dperiod*nint(d/Dperiod);
+}
+const double PDS_REL_ERR=0.01;//relative error given to the Apds data when their file has none, and to the simulated ones
+const double PDS_MIN_ERR=1.e-6;//and the floor of every error of Apds, so that Apds=0 does not get a null error
+inline double pdsError(double apds){ return std::max(std::abs(apds)*PDS_REL_ERR,PDS_MIN_ERR); }
+const int N_CONV_PDS_ERR=7;//CONVER dispatch code for the errors of Apds, read from the third column of its file
+
+// Data lines of a file #####SCALEDA or #####SCALED%, after the line with their number: lambda, value
+// and, in the files of Apds, the absolute error of the value, in its unit. E is left empty unless
+// every line has the error. Empty lines are skipped; Ndati becomes the number of lines read.
+static void readScaledLines(QTextStream& stream,int& Ndati,std::vector<double>& X,std::vector<double>& Y,
+                            std::vector<double>& E){
+    stream.readLine();//rest of the line of Ndati
+    bool withErr=true;
+    while(static_cast<int>(X.size())<Ndati && !stream.atEnd()){
+        const QStringList f=stream.readLine().simplified().split(' ');
+        if(f.size()<2) continue;
+        X.push_back(f.at(0).toDouble());
+        Y.push_back(f.at(1).toDouble());
+        if(f.size()>=3) E.push_back(f.at(2).toDouble());
+        else withErr=false;
+    }
+    Ndati=static_cast<int>(X.size());
+    if(!withErr) E.clear();
+}
 
 //global variables
 QString fnproject,pathroot,fileStore,fileStore0,fStdSpect,fRefMir,fNKsim,fMisSim,filechi2,lastAction,fileStoreSpjName,caller;
@@ -404,6 +460,7 @@ QString info,fnk[N_CNK_USER_MAX+1],fnSample,fnTn,fnTp,fnRn,fnRp,fnR1,fnApds,fnE1
 QPolygonF polygonF;
 QColor myColor[7]={Qt::black,Qt::blue,Qt::cyan,Qt::green,Qt::magenta,Qt::red,Qt::yellow};
 QString labelQwt;//label to use in absorptance plot
+Qt::PenStyle penQwt=Qt::DotLine;//style of the lines drawn by PLOTline1bar2
 int iColor=0;
 int iSelected=0;//used to stop recursive n-selection by polygon
 
@@ -430,6 +487,9 @@ double pmKc[N_LAYER_HARD_MAX+1][6]; // k-curvature
 double pmRg[N_LAYER_HARD_MAX+1][6]; // roughness
 double pmSd[N_LAYER_HARD_MAX+1][6]; // slope_Dn
 double pmNu[N_LAYER_HARD_MAX+1][6]; // non-uniformity
+// Conformal flag per layer (0/1). Not a fit parameter, hence a plain array instead of
+// a pm*[..][6] row: it only has to survive the Stack <-> pm round trip and the .Spj.
+int    pmCf[N_LAYER_HARD_MAX+1] = {};
 double pmFe[N_CNK_HARD_MAX+1][6]; // f-EMA fraction  (index 1..N_CNK_HARD_MAX)
 double pmTe[5][6];              // ThetaEli         (index 1..4)
 double pmOs[N_OSC_MAX*5+1][6]; // oscillators: pmOs[iC+(k-1)*5] for osc k, param iC
@@ -464,6 +524,42 @@ static inline double* pmAt(int ip) {
     return dummy;
 }
 
+// Minimum broadening admitted for an oscillator (eV). D=0 makes every line shape
+// singular - division by D in the quantum/Drude profiles, exp(+-E/D) in the Urbach
+// ones, vanishing denominator at E=E0 in the Lorentz one - so FDISP returns NaN and
+// the NaN propagates to n,k, blanking every computed curve.
+const double D_OSC_MIN=1.e-3;
+
+// True when the 4th oscillator parameter is a broadening; kinds 4 (FLAT term) and
+// 19 (k-oscillator for volume scattering) use it for something else (or not at all).
+static inline bool oscDisBroadening(int kind){ return kind!=4 && kind!=19; }
+
+// Force a parameter inside its physically admitted range. Called whenever a value
+// is stored from a best-fit result or typed in the fit panel: the minimiser is
+// unbounded, so without this a width or a thickness can end up negative or null.
+static void clampPmValue(int ip){
+    double* pm=pmAt(ip);
+    if((ip>=1 && ip<=99) || (ip>=496 && ip<=594)){//layer thickness, roughness
+        if(pm[1]<.0)
+            pm[1]=.0;
+    }
+    else if(ip>=694 && ip<=891){//Nu (694-792) + EMA fractions (793-891)
+        if(pm[1]<.0)
+            pm[1]=.0;
+        if(pm[1]>1.)
+            pm[1]=1.;
+    }
+    else if(ip>=897 && ip<=996){//oscillator parameters
+        int idx=ip-896;         //pmOs index 1..100
+        int slot=(idx-1)%5+1;   //1=kind 2=C 3=E0 4=D 5=K
+        if(slot==1)
+            return;             //the oscillator kind is not a fit parameter
+        pm[1]=fabs(pm[1]);      //FDISP models with |value|: fold instead of zeroing
+        if(slot==4 && oscDisBroadening(nint(pmOs[idx-3][1])) && pm[1]<D_OSC_MIN)
+            pm[1]=D_OSC_MIN;
+    }
+}
+
 // Migrate ip from any old encoding to the current uniform encoding.
 // Called once at project load for each ppm[] value stored in par[35+i][5].
 static int migrateIp(int old_ip) {
@@ -491,6 +587,23 @@ static int migrateIp(int old_ip) {
         return 1 + prop*99 + (lyr-1);
     }
     return old_ip; // already in current encoding or unknown
+}
+
+// True if the n parameters ip[1..n] of the list of the fit are still in the encoding of v4.0 although
+// the file is marked "ufip". Until 2026-12-15 a project of v4.0 was written so when saved from any tab
+// but Data Analysis. The numbers of v4.0 stop at 200, and neither 100 (Fit#) nor the kind of an
+// oscillator (101, 106, ..) was ever in the list. Read in the uniform encoding, those of the oscillators
+// and of the layers from 11 on are the thickness or the gradient of n of a layer the stack does not
+// have, or the gradient of one that is not inhomogeneous: one such parameter reveals the file.
+static bool isLegacyFitList(const int* ip, int n, const Stack& s) {
+    bool impossible=false;
+    for(int i=1;i<=n;i++){
+        if(ip[i]>200 || ip[i]==100 || (ip[i]>100 && ip[i]%5==1)) return false;
+        if(ip[i]<1) continue;
+        const int layer=(ip[i]-1)%99+1;
+        if(layer>s.nLayers() || (ip[i]>99 && s.layers[layer-1].type!=2)) impossible=true;
+    }
+    return impossible;
 }
 
 // The pm[1..200] block in .spj files always uses this fixed legacy encoding,
@@ -524,7 +637,7 @@ static Stack stackFromPm(int n){
         lp.value      = arr[row][1];
         lp.error      = arr[row][2];
         lp.globalCorr = arr[row][3];
-        lp.fitIndex   = static_cast<int>(arr[row][4]);
+        lp.fitIndex   = arr[row][4];
     };
     for(int i = 1; i <= n; i++){
         Layer& l        = s.layers[i-1];
@@ -540,6 +653,7 @@ static Stack stackFromPm(int n){
         loadLP(l.roughness,      pmRg, i);
         loadLP(l.slopeNGrad,     pmSd, i);
         loadLP(l.nonUniformity,  pmNu, i);
+        l.conformal = (pmCf[i] != 0);
         if(mi >= 1 && mi <= N_CNK_MAX)
             loadLP(l.fEMA, pmFe, mi);
     }
@@ -547,12 +661,19 @@ static Stack stackFromPm(int n){
 }
 
 // Sync pm-arrays and par[50+i] from the Stack (inverse of stackFromPm).
+// An error or a global correlation of the fit panel: NaN where the fit has not computed it, or it is
+// not defined (Stop, covariance matrix singular or with a variance not positive), shown as "n.d.".
+static QString fitStatText(double v){
+    return std::isnan(v) ? QString("n.d.") : QString::number(v);
+}
+
+
 static void stackToPm(const Stack& s){
     auto saveLP = [](double (*arr)[6], int row, const LayerParam& lp){
         arr[row][1] = lp.value;
         arr[row][2] = lp.error;
         arr[row][3] = lp.globalCorr;
-        arr[row][4] = static_cast<double>(lp.fitIndex);
+        arr[row][4] = lp.fitIndex;
     };
     for(int i = 1; i <= std::min(s.nLayers(), N_LAYER_HARD_MAX); i++){
         const Layer& l = s.layers[i-1];
@@ -566,6 +687,30 @@ static void stackToPm(const Stack& s){
         saveLP(pmRg, i, l.roughness);
         saveLP(pmSd, i, l.slopeNGrad);
         saveLP(pmNu, i, l.nonUniformity);
+        pmCf[i] = l.conformal ? 1 : 0;
+    }
+}
+
+// Columns [2..4] of the pm rows of the layers belong to the fit: the fit panel and the fits write
+// them in the pm arrays, never in the Stack. Copy them into the Stack before stackToPm writes it
+// back, so that it moves them with the layers (mDwUp, SetModel) and does not put back the values
+// loaded with the project (SaveSetting from the Model tab).
+static void stackFitColumnsFromPm(Stack& s){
+    auto loadCols = [](LayerParam& lp, double (*arr)[6], int row){
+        lp.error      = arr[row][2];
+        lp.globalCorr = arr[row][3];
+        lp.fitIndex   = arr[row][4];
+    };
+    for(int i = 1; i <= std::min(s.nLayers(), N_LAYER_HARD_MAX); i++){
+        Layer& l = s.layers[i-1];
+        loadCols(l.thickness,     pmD,  i);
+        loadCols(l.nGrad,         pmDn, i);
+        loadCols(l.nCurv,         pmNc, i);
+        loadCols(l.kGrad,         pmDk, i);
+        loadCols(l.kCurv,         pmKc, i);
+        loadCols(l.roughness,     pmRg, i);
+        loadCols(l.slopeNGrad,    pmSd, i);
+        loadCols(l.nonUniformity, pmNu, i);
     }
 }
 
@@ -578,6 +723,57 @@ static void stackToPm(const Stack& s){
 // hence they already worked). Only column [1]=value is copied: columns [2..4]
 // carry incompatible meanings between the two subsystems (fit-link in the pm/fit
 // convention vs error/globalCorr/fitIndex in stackToPm's saveLP).
+// Roughness profile of the stack, shared by the engine (BUILDER) and by the GUI limits
+// (AdjRoughMax) so the two can never disagree.
+//
+// Rg[k] is the rms amplitude of the corrugation of the interface between layer k-1 (above)
+// and layer k (below). The interface is NOT rendered as an effective medium: it becomes two
+// pure sub-layers, (3+ra)*sigma of the material above and (3-ra)*sigma of the material of
+// layer k, and BUILDER averages R/T over ra, a Gaussian truncated at |ra|<=3 (tables
+// w[][]/dx[][]). The local thickness of layer k is therefore ds[k] + (3-ra)*sigma, i.e. it
+// scans D[k] -+ 3*sigma with mean D[k]: ds[k] = D[k] - 3*sigma is not an erosion, it is the
+// offset that centres the distribution on the nominal thickness. The two halves always add
+// up to 6*sigma, so every realisation has the same column height and stays referred to the
+// same phase plane - a must, since the fields are summed coherently.
+//
+// Each half is charged to the layer that actually supplies its material:
+//
+//   lower side   layer k, unless it is conformal
+//   upper side   layer k-1, unless it is conformal; for k==1 it is the semi-infinite
+//                input medium, which supplies it for free
+//
+// A conformal layer rides rigidly on the interface it grew on: it keeps a CONSTANT thickness,
+// equal to the nominal one, over the whole corrugation. It therefore contributes no variable
+// half sub-layer on either of its sides (BUILDER emits 0 there) and gives up nothing - the
+// corrugation of a conformal chain is a rigid vertical shift of the layers it carries, taken
+// up by the input medium above the chain. Its amplitude still propagates upwards,
+// eff[k] = conformal[k] ? eff[k+1] : Rg[k], because the interfaces of the chain remain
+// optically rough and all describe the SAME corrugation: BUILDER draws one ra per chain.
+//
+// Negative ds is clamped by the caller.
+static void roughnessProfile(int n, const double* D, const double* Rg, const bool* conformal,
+                             double* eff, double* ds){
+    for(int k=n;k>=1;k--)
+        eff[k] = conformal[k] ? ((k<n) ? eff[k+1] : 0.) : Rg[k];
+    for(int k=1;k<=n;k++) ds[k]=D[k];
+    for(int k=1;k<=n;k++){
+        if(eff[k]<=RUG_MIN) continue;
+        if(!conformal[k])           ds[k]  -=3.*eff[k];//lower side: material of layer k
+        if(k>1 && !conformal[k-1])  ds[k-1]-=3.*eff[k];//upper side: material of layer k-1
+        //k==1: the upper side is the semi-infinite input medium, free of charge
+    }
+}
+
+// Largest value a roughness spinbox with this many decimals can show without exceeding
+// the limit. QDoubleSpinBox::setMaximum() rounds to the nearest: 80/3 = 26.667 would become
+// 26.7, and 3*26.7 overruns the 80 nm layer. The 1e-9 keeps an exact limit (90/3 = 30) from
+// losing its last digit to floating-point noise.
+static double floorRoughness(double lim, int decimals){
+    double scale=pow(10.,decimals);
+    return floor(lim*scale+1.e-9)/scale;
+}
+
+
 static void pmValuesToStack(Stack& s){
     for(int i = 1; i <= std::min(s.nLayers(), N_LAYER_HARD_MAX); i++){
         Layer& l = s.layers[i-1];
@@ -622,20 +818,27 @@ double EliTab[5][11][4];//summary table of the selected ELI data files
 //                    2->wlMin
 //                    3->wlMax
 
-complex<double> freCoeff[6][2];// Fresnell coefficient
-//                     Poynting-s  Poynting-p
-//                     rhoS         rhoP
-//                     rho1S        rho1P
-//                     n-i*k[NFA]   /
-//                     Bs           Cs
-//                     Bp           Cp
+// Absorption by layer, filled by BUILDER while PlotAbsEL keeps "on" set. Each realisation of
+// the roughness and of the non-uniformity is solved on its own: the flux lost in a phase goes
+// to the layer that phase is made of, per unit of the light entering THAT realisation, and
+// only then the results are averaged. s[i],p[i] refer to layer i (0 collects what belongs to
+// no layer of the stack), for the light coming from above; s1[i],p1[i] for the light coming
+// from below, out of the medium that closes the stack. R,R1,T,T1 are the means of the stack,
+// i.e. the hemispherical values whatever the kind of spectra: what is absorbed depends on the
+// light that enters, not on the light a detector collects. T and T1 are the light that gets
+// into the closing medium and into the medium above: what happens to it there is up to the
+// caller. Per realisation, R+T plus what the phases absorb is 1, and so is R1+T1 plus the rest.
+struct LayerAbsorption {
+    bool on=false;
+    std::vector<double> s,p,s1,p1;
+    double Rs=0.,Rp=0.,R1s=0.,R1p=0.,Ts=0.,Tp=0.,T1s=0.,T1p=0.;
+} layerAbs;
 
 bool iStop=false;
 bool iShemispherical=false;
 
 //invoked functions
 void previewFile(QString filename, QString lab,QString& info,double& wmax,double& wmin);
-int FPAR(void *p, int m, int n, const double *x, double *fvec, int iflag);
 EmaResult EMA(double N,double K,double NA,double KA,double FA);
 FdispResult FDISP(int iopt,double eV);
 long double I2CODYRE(long double E,long double E0,long double Ep,long double D);
@@ -666,6 +869,8 @@ long double ReIndirCodyUrb(long double E,long double C,long double E0,long doubl
 long double ImIndirTaucUrb(long double E,long double C,long double E0,long double E3,long double D,long double Ex,long double Ey,long double TUx,long double TUy, long double KTi);
 long double ReIndirTaucUrb(long double E,long double C,long double E0,long double E3,long double D,long double Ex,long double Ey,long double TUx,long double TUy, long double KTi);
 void CALFRE(int NFA,double wl,complex<double> pq,const std::vector<std::complex<double>>& ir,std::vector<double> d,complex<double> out[10][3]);
+void addLayerAbsorption(int NFAin,double wl,complex<double> pq,const std::vector<std::complex<double>>& IR,
+                        const std::vector<double>& d,const std::vector<int>& owner,const complex<double> out[10][3],double weight);
 bool MATINV(int n, int np,double **as,double **b);
 void lubksb(int np,double **a,int n,int *indx,double *b);
 bool ludcmp(int np,double **a,int n,int *indx,double& d);
@@ -683,6 +888,7 @@ namespace {
     QString wDk (int i){ return i<=9 ? "dSB_PM_"+QString::number(30+i)+"_1"  : "dSB_L"+QString::number(i)+"_Dk_1"; }
     QString wKc (int i){ return i<=9 ? "dSB_PM_"+QString::number(40+i)+"_1"  : "dSB_L"+QString::number(i)+"_Kc_1"; }
     QString wSd (int i){ return i<=9 ? "dSB_PM_"+QString::number(60+i)+"_1"  : "dSB_L"+QString::number(i)+"_Sd_1"; }
+    QString wCf (int i){ return "cB_Cf_"+QString::number(i); }// conformal flag: always built in code
     QString wCB1(int i){ return i<=9 ? "comB_PAR_5"+QString::number(i)+"_1"  : "comB_L"+QString::number(i)+"_1";   }
     QString wCB3(int i){ return i<=9 ? "comB_PAR_5"+QString::number(i)+"_3"  : "comB_L"+QString::number(i)+"_3";   }
     QString wBtn(const char* dir, int i){ return QString(dir)+QString::number(i); }
@@ -855,6 +1061,17 @@ ksemawc::ksemawc(QWidget *parent) :
     connect(ui->dSB_PM_87_1,SIGNAL(valueChanged(double)),this,SLOT(AdjTheta()));
     connect(ui->dSB_PM_88_1,SIGNAL(valueChanged(double)),this,SLOT(AdjTheta()));
     connect(ui->dSB_PM_89_1,SIGNAL(valueChanged(double)),this,SLOT(AdjTheta()));
+    // Both the roughness AND the thickness of a layer change the geometric limit
+    // Rg <= D/3 - Rg(adjacent), so each thickness must retrigger AdjRoughMax too.
+    connect(ui->dSB_PM_1_1,SIGNAL(valueChanged(double)),this,SLOT(AdjRoughMax()));
+    connect(ui->dSB_PM_2_1,SIGNAL(valueChanged(double)),this,SLOT(AdjRoughMax()));
+    connect(ui->dSB_PM_3_1,SIGNAL(valueChanged(double)),this,SLOT(AdjRoughMax()));
+    connect(ui->dSB_PM_4_1,SIGNAL(valueChanged(double)),this,SLOT(AdjRoughMax()));
+    connect(ui->dSB_PM_5_1,SIGNAL(valueChanged(double)),this,SLOT(AdjRoughMax()));
+    connect(ui->dSB_PM_6_1,SIGNAL(valueChanged(double)),this,SLOT(AdjRoughMax()));
+    connect(ui->dSB_PM_7_1,SIGNAL(valueChanged(double)),this,SLOT(AdjRoughMax()));
+    connect(ui->dSB_PM_8_1,SIGNAL(valueChanged(double)),this,SLOT(AdjRoughMax()));
+    connect(ui->dSB_PM_9_1,SIGNAL(valueChanged(double)),this,SLOT(AdjRoughMax()));
     connect(ui->dSB_PM_51_1,SIGNAL(valueChanged(double)),this,SLOT(AdjRoughMax()));
     connect(ui->dSB_PM_52_1,SIGNAL(valueChanged(double)),this,SLOT(AdjRoughMax()));
     connect(ui->dSB_PM_53_1,SIGNAL(valueChanged(double)),this,SLOT(AdjRoughMax()));
@@ -966,6 +1183,31 @@ ksemawc::ksemawc(QWidget *parent) :
     connect(ui->pushButton_saveSim, SIGNAL( clicked() ), this, SLOT(saveSim()));
     connect(ui->pushButton_saveNKsim,SIGNAL( clicked() ), this, SLOT(saveNKsim()));
     connect(ui->pushButton_PlotAbsEL,SIGNAL( clicked() ),this, SLOT(PlotAbsEL()));
+    {
+        // The emission of a layer: a button under the one of PlotAbsEL, made here so that the .ui
+        // stays as it is. It goes in the layout that holds that button, wherever that is.
+        auto* b=new QPushButton("Plot photons emitted by a layer (Kirchhoff) !",ui->pushButton_PlotAbsEL->parentWidget());
+        b->setObjectName("pushButton_PlotEmission");
+        b->setFont(ui->pushButton_PlotAbsEL->font());
+        b->setSizePolicy(ui->pushButton_PlotAbsEL->sizePolicy());
+        std::function<QBoxLayout*(QLayout*)> holder=[&](QLayout* l)->QBoxLayout*{
+            if(!l)
+                return nullptr;
+            if(l->indexOf(ui->pushButton_PlotAbsEL)>=0)
+                return qobject_cast<QBoxLayout*>(l);
+            for(int i=0;i<l->count();i++)
+                if(QBoxLayout* h=holder(l->itemAt(i)->layout()))
+                    return h;
+            return nullptr;
+        };
+        QBoxLayout* box=holder(ui->pushButton_PlotAbsEL->parentWidget()->layout());
+        if(box)
+            box->insertWidget(box->indexOf(ui->pushButton_PlotAbsEL)+1,b);
+        else
+            qDebug("the layout of pushButton_PlotAbsEL is not a box: the button of the emission is left out");
+        b->setVisible(box!=nullptr);
+        connect(b,&QPushButton::clicked,this,&ksemawc::PlotEmission);
+    }
     connect(ui->comboBox_searchNK,SIGNAL(currentIndexChanged(int)),this,SLOT(manageLEwl()));
     connect(ui->pushButton_selectN,SIGNAL( clicked() ), this, SLOT(selectNsol()));
     connect(ui->pushButton_reset,SIGNAL( clicked() ), this, SLOT(reset()));
@@ -1321,20 +1563,20 @@ ksemawc::ksemawc(QWidget *parent) :
                 return sb;
             };
             QDoubleSpinBox* sbD  = mkDSB(wD(i),  5,  2,     0.0,  1e9);
-            QDoubleSpinBox* sbNu = mkDSB(wNu(i), 6,  4,     0.0,  1.0);
-            QDoubleSpinBox* sbRg = mkDSB(wRg(i), 7,  1,     0.0,  1000.0);
-            QDoubleSpinBox* sbDn = mkDSB(wDn(i), 8,  4,   -10.0,  10.0);
-            QDoubleSpinBox* sbSd = mkDSB(wSd(i), 9,  3, -1000.0,  1000.0);
-            QDoubleSpinBox* sbNc = mkDSB(wNc(i), 10, 4,   -10.0,  10.0);
-            QDoubleSpinBox* sbDk = mkDSB(wDk(i), 11, 4,   -10.0,  10.0);
-            QDoubleSpinBox* sbKc = mkDSB(wKc(i), 12, 4,   -10.0,  10.0);
+            QDoubleSpinBox* sbNu = mkDSB(wNu(i), 6,  8,     0.0,  1.0);//8 decimals: the fringes of a thick film are cancelled by tuning it
+            QDoubleSpinBox* sbRg = mkDSB(wRg(i), 7,  1,     0.0,  RG_SPINBOX_MAX);
+            QDoubleSpinBox* sbDn = mkDSB(wDn(i), 9,  4,   -10.0,  10.0);
+            QDoubleSpinBox* sbSd = mkDSB(wSd(i), 10,  3, -1000.0,  1000.0);
+            QDoubleSpinBox* sbNc = mkDSB(wNc(i), 11, 4,   -10.0,  10.0);
+            QDoubleSpinBox* sbDk = mkDSB(wDk(i), 12, 4,   -10.0,  10.0);
+            QDoubleSpinBox* sbKc = mkDSB(wKc(i), 13, 4,   -10.0,  10.0);
 
             // Material combo (col 13)
             QComboBox* cbM = new QComboBox(gw);
             cbM->setObjectName(wCB1(i)); cbM->setEnabled(false);
             cbM->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::MinimumExpanding);
             for(int j=0; j<matRef->count(); j++) cbM->addItem(matRef->itemText(j));
-            if(layerGrid) layerGrid->addWidget(cbM, i, 13);
+            if(layerGrid) layerGrid->addWidget(cbM, i, 14);
 
             // Register in maps
             idToComboBox[wCB3(i)]             = cbK;
@@ -1353,8 +1595,19 @@ ksemawc::ksemawc(QWidget *parent) :
             // Connect signals
             connect(cbK,   QOverload<int>::of(&QComboBox::currentIndexChanged),    this, &ksemawc::RefreshModel);
             connect(sbRg,  QOverload<double>::of(&QDoubleSpinBox::valueChanged),  this, &ksemawc::AdjRoughMax);
+            connect(sbD,   QOverload<double>::of(&QDoubleSpinBox::valueChanged),  this, &ksemawc::AdjRoughMax);
             connect(btnDw, &QPushButton::clicked, this, [this,i](){ mDwUp(i,  1); });
             connect(btnUp, &QPushButton::clicked, this, [this,i](){ mDwUp(i, -1); });
+        }
+        // Conformal check boxes (col 8) for every row, including the 1-9 built in the .ui
+        for(int i=1; i<=N_LAYER_MAX; i++){
+            QCheckBox* cbCf = new QCheckBox(gw);
+            cbCf->setObjectName(wCf(i)); cbCf->setEnabled(false);
+            cbCf->setToolTip("Conformal to the layer below: roughness forced to 0 and "
+                             "thickness kept fixed");
+            if(layerGrid) layerGrid->addWidget(cbCf, i, 8, Qt::AlignCenter);
+            idToCheckBox[wCf(i)] = cbCf;
+            connect(cbCf, &QCheckBox::toggled, this, [this,i](bool on){ setConformal(i,on); });
         }
         // Layer-number labels: header in row 0, then one per row 1-9 (col 0 = first)
         if(layerGrid){
@@ -2170,6 +2423,8 @@ ksemawc::ksemawc(QWidget *parent) :
         }
     }
 
+    fitWavelengthColumns();// after the font of the settings, as the width follows the font
+
     // Hide nk rows 2-N_CNK_USER_MAX — updateNkRows will reveal them
     for(int i=2; i<=N_CNK_USER_MAX; i++){
         idToPushButton["pBnk"+QString::number(i)]->setVisible(false);
@@ -2189,6 +2444,7 @@ ksemawc::ksemawc(QWidget *parent) :
         idToDoubleSpinBox[wDk(i)]->setVisible(false);
         idToDoubleSpinBox[wKc(i)]->setVisible(false);
         idToDoubleSpinBox[wRg(i)]->setVisible(false);
+        if(QCheckBox* cf=idToCheckBox.value(wCf(i),nullptr)) cf->setVisible(false);
         idToDoubleSpinBox[wSd(i)]->setVisible(false);
         idToDoubleSpinBox[wNu(i)]->setVisible(false);
         idToPushButton["pBmUp"+QString::number(i)]->setVisible(false);
@@ -2356,7 +2612,7 @@ ksemawc::ksemawc(QWidget *parent) :
 
     //make your choice
     QMessageBox msgBox;
-    msgBox.setWindowTitle("Starting ksemawc project");
+    msgBox.setWindowTitle("Starting SEMAW project");
     msgBox.setText("Please make a choice:");
     QPushButton* continueButton = msgBox.addButton("Continue the previous session", QMessageBox::AcceptRole);
     QPushButton* newButton = msgBox.addButton("Start a new project", QMessageBox::RejectRole);
@@ -2402,10 +2658,10 @@ ksemawc::ksemawc(QWidget *parent) :
 
 
 void ksemawc::about(){
-    QMessageBox::about(this, "kSEMAWc",
-                       "<b>kSEMAWc</b> <br>"
+    QMessageBox::about(this, "SEMAW",
+                       "<b>SEMAW</b> (ksemawc)<br>"
                        "Spectro-Ellipsometric Measurement Analysis Workbench<br>"
-                       "Version 5.0 — 15 July 2026<br><br>"
+                       "Version 6 — 19 December 2026<br><br>"
                        "Main author: Marco Montecchi, ENEA (Italy)<br>"
                        "email: marco.montecchi@enea.it<br><br>"
                        "Porting to Windows and advanced oscillators by<br>"
@@ -2460,8 +2716,46 @@ void ksemawc::setFontDia(){
         settings.setValue("pointSize", font.pointSize());
         settings.setValue("bold", font.bold());
         settings.setValue("italic", font.italic());
+        fitWavelengthColumns();
     }
     // if the user canceled the dialog nothing is applied nor stored
+}
+
+
+// The last two columns of the Load Data tab, the minimum and maximum wavelength of the loaded files (files-nk,
+// measurements and reference mirror), are as wide as 7 digits in the font of the box: the wavelengths in nm are
+// written as integers or with 6 significant digits and the point. The width they free goes to the name of the file
+// for the files-nk, whose box keeps the 200 pixels of the .ui plus the width freed by the two columns (they were
+// as wide as the hint of a QLineEdit, as the box of the info takes all the extra space), and to the comment for the
+// measurements, whose box takes all the extra space; in the row of the reference mirror it goes to the combo of
+// the mirror. The width is computed as QLineEdit::sizeHint does (17 'x' plus the margins and the frame) and
+// QLineEdit::paintEvent requires (the text plus 1 pixel for the cursor and the bearings): called by the
+// constructor after the font saved in the settings and by setFontDia, so that it follows the font.
+void ksemawc::fitWavelengthColumns(){
+    QStringList names{"WLminRef", "WLmaxRef"};
+    for(int i : {1, 2, 3, 4, 5, 6, 7, 9, 11, 13})
+        names << "WLmin"+QString::number(i) << "WLmax"+QString::number(i);
+    for(int i = 1; i <= N_CNK_USER_MAX; i++)
+        names << "WLminNK"+QString::number(i) << "WLmaxNK"+QString::number(i);
+    int freedNk = 0;
+    for(const QString& name : names){
+        QLineEdit* le = findChild<QLineEdit*>(name);
+        if(!le) continue;
+        const QFontMetrics fm(le->font());
+        int digit = 0;
+        for(char c = '0'; c <= '9'; c++)
+            digit = qMax(digit, fm.horizontalAdvance(QLatin1Char(c)));
+        const int hint = le->sizeHint().width();
+        const int width = hint - 17*fm.horizontalAdvance(QLatin1Char('x')) + 7*digit
+                        + 1 + qMax(0, -fm.minLeftBearing()) + qMax(0, -fm.minRightBearing());
+        le->setFixedWidth(width);
+        if(name == "WLminNK1")
+            freedNk = 2*qMax(0, hint - width);
+    }
+    for(int i = 1; i <= N_CNK_USER_MAX; i++)
+        if(QLineEdit* le = idToLineEdit.value("lineEdit"+QString::number(i), nullptr))
+            le->setMinimumWidth(200 + freedNk);
+    ui->comboB_PAR_10_3->setSizePolicy(QSizePolicy::Expanding, ui->comboB_PAR_10_3->sizePolicy().verticalPolicy());
 }
 
 
@@ -2505,13 +2799,13 @@ void ksemawc::ensureLayerRow(int i){
             return sb;
         };
         QDoubleSpinBox* sbD  = mkDSB(wD(r),  5,  2,     0.0,  1e9);
-        QDoubleSpinBox* sbNu = mkDSB(wNu(r), 6,  4,     0.0,  1.0);
-        QDoubleSpinBox* sbRg = mkDSB(wRg(r), 7,  1,     0.0,  1000.0);
-        QDoubleSpinBox* sbDn = mkDSB(wDn(r), 8,  4,   -10.0,  10.0);
-        QDoubleSpinBox* sbSd = mkDSB(wSd(r), 9,  3, -1000.0,  1000.0);
-        QDoubleSpinBox* sbNc = mkDSB(wNc(r), 10, 4,   -10.0,  10.0);
-        QDoubleSpinBox* sbDk = mkDSB(wDk(r), 11, 4,   -10.0,  10.0);
-        QDoubleSpinBox* sbKc = mkDSB(wKc(r), 12, 4,   -10.0,  10.0);
+        QDoubleSpinBox* sbNu = mkDSB(wNu(r), 6,  8,     0.0,  1.0);//8 decimals, as above
+        QDoubleSpinBox* sbRg = mkDSB(wRg(r), 7,  1,     0.0,  RG_SPINBOX_MAX);
+        QDoubleSpinBox* sbDn = mkDSB(wDn(r), 9,  4,   -10.0,  10.0);
+        QDoubleSpinBox* sbSd = mkDSB(wSd(r), 10,  3, -1000.0,  1000.0);
+        QDoubleSpinBox* sbNc = mkDSB(wNc(r), 11, 4,   -10.0,  10.0);
+        QDoubleSpinBox* sbDk = mkDSB(wDk(r), 12, 4,   -10.0,  10.0);
+        QDoubleSpinBox* sbKc = mkDSB(wKc(r), 13, 4,   -10.0,  10.0);
 
         QComboBox* cbM = new QComboBox(gw);
         cbM->setObjectName(wCB1(r)); cbM->setEnabled(false);
@@ -2519,7 +2813,7 @@ void ksemawc::ensureLayerRow(int i){
         for(int j=0; j<matRef->count(); j++) cbM->addItem(matRef->itemText(j));
         { int nm = ui->sB_nmat->value();
           for(int j = 0; j < cbM->count(); j++) if(auto* lv=qobject_cast<QListView*>(cbM->view())) lv->setRowHidden(j, j >= nm); }
-        m_layerGrid->addWidget(cbM, r, 13);
+        m_layerGrid->addWidget(cbM, r, 14);
 
         idToComboBox[wCB3(r)]                      = cbK;
         idToComboBox[wCB1(r)]                      = cbM;
@@ -2534,8 +2828,17 @@ void ksemawc::ensureLayerRow(int i){
         idToDoubleSpinBox[wDk(r)] = sbDk;
         idToDoubleSpinBox[wKc(r)] = sbKc;
 
+        QCheckBox* cbCf = new QCheckBox(gw);
+        cbCf->setObjectName(wCf(r)); cbCf->setEnabled(false);
+        cbCf->setToolTip("Conformal to the layer below: roughness forced to 0 and "
+                         "thickness kept fixed");
+        m_layerGrid->addWidget(cbCf, r, 8, Qt::AlignCenter);
+        idToCheckBox[wCf(r)] = cbCf;
+
         connect(cbK,   QOverload<int>::of(&QComboBox::currentIndexChanged),   this, &ksemawc::RefreshModel);
         connect(sbRg,  QOverload<double>::of(&QDoubleSpinBox::valueChanged),  this, &ksemawc::AdjRoughMax);
+        connect(sbD,   QOverload<double>::of(&QDoubleSpinBox::valueChanged),  this, &ksemawc::AdjRoughMax);
+        connect(cbCf,  &QCheckBox::toggled, this, [this,r](bool on){ setConformal(r,on); });
         connect(btnDw, &QPushButton::clicked, this, [this,r](){ mDwUp(r,  1); });
         connect(btnUp, &QPushButton::clicked, this, [this,r](){ mDwUp(r, -1); });
 
@@ -2598,6 +2901,21 @@ void ksemawc::ensureFitRow(int j){
 
 
 bool ksemawc::eventFilter(QObject* obj, QEvent* event){
+    // The wheel of the mouse, meant to scroll the lists of the Sample Model tab, would change the choice or the value
+    // under the pointer: in the list of the materials the combos that choose a file (cB_cnk<i>a, the source of n and k,
+    // and cB_cnk<i>b, the material of the EMA), in the list of the layers every combo and spin box (material, type,
+    // thickness, roughness, ...). There the event is ignored and taken as handled, so that QApplication passes it on to
+    // the parents, and the list scrolls.
+    if(event->type() == QEvent::Wheel && (qobject_cast<QComboBox*>(obj) || qobject_cast<QAbstractSpinBox*>(obj))){
+        const QString name = obj->objectName();
+        bool noWheel = qobject_cast<QComboBox*>(obj) && name.startsWith("cB_cnk") && (name.endsWith('a') || name.endsWith('b'));
+        for(QObject* p = obj->parent(); p && !noWheel; p = p->parent())
+            noWheel = (p->objectName() == "scrollArea_layers");
+        if(noWheel){
+            event->ignore();
+            return true;
+        }
+    }
     if(event->type() == QEvent::Show)
         if(auto* mb = qobject_cast<QMessageBox*>(obj)){
             mb->setStyleSheet(
@@ -2635,7 +2953,7 @@ void ksemawc::LoadProject(){
                 this,
                 "Choose a SEMAW project", //window title
                 pathroot,                 //initial directory
-                "Semaw Project (*.Spj)"); //file extension
+                "SEMAW Project (*.Spj)"); //file extension
     if(fnproject.isEmpty())
         return;
 
@@ -2692,6 +3010,9 @@ void ksemawc::LoadProject(){
 void ksemawc::ReadSetting(QString filename){
     qDebug()<<"-> ReadSetting from "<<filename;
     setGuiMute(true);
+    //conformal flags: cleared here so a project without [CONFORMAL] starts clean
+    for(int i=1;i<=N_LAYER_HARD_MAX;i++) pmCf[i]=0;
+    m_emission=EmissionSettings();//and the emission without [EMISSION]
     for(int i=1;i<=N_CNK_USER_MAX;i++)
         Clrnk(i);
     ClrFnk();
@@ -2777,24 +3098,20 @@ void ksemawc::ReadSetting(QString filename){
     line = stream.readLine();
     NANK[12]=line.simplified();
     fnE1=pathroot+line.simplified()+".el";
-    line2=fnE1.section('.', 1, 1);//N. mis el
-    par[27][4]=line2.toDouble();
+    par[27][4]=NANK[12].section('.', -1).toDouble();//N. mis el: the last field of sample.N, not a field of the path, whose folders can have dots
     //qDebug("from fnE1 -> par[27][4]=%f",par[27][4]);
     line = stream.readLine();
     NANK[13]=line.simplified();
     fnE2=pathroot+line.simplified()+".el";
-    line2=fnE2.section('.', 1, 1);//N. mis el
-    par[28][4]=line2.toDouble();
+    par[28][4]=NANK[13].section('.', -1).toDouble();//N. mis el
     line = stream.readLine();
     NANK[14]=line.simplified();
     fnE3=pathroot+line.simplified()+".el";
-    line2=fnE3.section('.', 1, 1);//N. mis el
-    par[29][4]=line2.toDouble();
+    par[29][4]=NANK[14].section('.', -1).toDouble();//N. mis el
     line = stream.readLine();
     NANK[15]=line.simplified();
     fnE4=pathroot+line.simplified()+".el";
-    line2=fnE4.section('.', 1, 1);//N. mis el
-    par[30][4]=line2.toDouble();
+    par[30][4]=NANK[15].section('.', -1).toDouble();//N. mis el
     // The ellipsometric measurement number derived from the file name (above) is the
     // reliable source for BOTH old and new projects: the save routine always writes
     // NANK[12..15] = sample+"."+misNumber. Preserve it here because the PAR-block read
@@ -3062,6 +3379,8 @@ void ksemawc::ReadSetting(QString filename){
     ui->doubleSpinBox_valAENS->setValue(valA);
     int irif=nint(par[10][3]);
     ui->comboB_PAR_10_3 -> setCurrentIndex(irif);
+    chooseDelta(par[13][1]);
+    ui->cB_deltaPeriod->setCurrentIndex(deltaCosOnly ? 2 : nint(Dperiod)==360 ? 1 : 0);
     if(nint(par[13][2])==0){
         iDelCon=0;
         ui->checkBox_deltaConnect->setCheckState(Qt::Unchecked);
@@ -3133,8 +3452,6 @@ void ksemawc::ReadSetting(QString filename){
 
     ui->comboBox_average->setCurrentIndex(nint(par[35][1]));//set std spectrum
 
-    for(int i=1;i<=npp;i++)
-        ppm[i]= uniformIpFile ? nint(par[35+i][5]) : migrateIp(nint(par[35+i][5]));
     ensureFitRow(npp);   // create widget rows if saved project had more than current m_maxFitRow
 
     //PM — legacy encoding: layers 1-9, EMA 1-15/20, ThetaEli, oscillators
@@ -3363,6 +3680,32 @@ void ksemawc::ReadSetting(QString filename){
                                     for(int j=1;j<=4;j++)
                                         stream >> pmPtrs[a][i][j];
                             }
+                            // optional [CONFORMAL] block: absent in older projects,
+                            // in which case every layer stays non-conformal (pmCf was
+                            // cleared on entry to ReadSetting)
+                            stream.readLine();//consume the rest of the last stack row
+                            QString tagCf;
+                            while(!stream.atEnd()){
+                                tagCf=stream.readLine().simplified();
+                                if(!tagCf.isEmpty()) break;
+                            }
+                            if(tagCf=="[CONFORMAL]"){
+                                int Ncf=0; stream >> Ncf;
+                                Ncf=std::min(Ncf, N_LAYER_HARD_MAX);
+                                for(int i=1;i<=Ncf;i++){
+                                    int v=0; stream >> v;
+                                    pmCf[i]=(v!=0)?1:0;
+                                }
+                                stream.readLine();//the rest of the row of the flags
+                                tagCf.clear();
+                                while(!stream.atEnd()){
+                                    tagCf=stream.readLine().simplified();
+                                    if(!tagCf.isEmpty()) break;
+                                }
+                            }
+                            // optional [EMISSION] block, after [CONFORMAL] when both are there
+                            if(tagCf=="[EMISSION]")
+                                readEmissionBlock(stream);
                         }
                     }
                 }
@@ -3469,6 +3812,18 @@ void ksemawc::ReadSetting(QString filename){
         ui->sB_nmat->setValue(nmat);
         updateMatRows(nmat);
     }
+    // list of the fit: here, as isLegacyFitList needs the stack
+    for(int i=1;i<=npp;i++)
+        ppm[i]=nint(par[35+i][5]);
+    if(uniformIpFile && isLegacyFitList(ppm,npp,stack)){
+        qInfo()<<"-> list of the fit parameters in the old numbering: converted";
+        uniformIpFile=false;
+    }
+    for(int i=1;i<=npp;i++){
+        if(!uniformIpFile)
+            ppm[i]=migrateIp(ppm[i]);
+        par[35+i][5]=ppm[i];// SaveSetting writes par as it is, unless called from Data Analysis
+    }
     //aggiornamento valori PanFit
     for(int i=1;i<=npp;i++){
         state=idToCheckBox["chBeParFit_"+QString::number(i)]-> checkState();
@@ -3480,8 +3835,8 @@ void ksemawc::ReadSetting(QString filename){
         idToLineEdit["DPparFitGC_"+QString::number(i)] -> setEnabled(true);
         idToLineEdit["DPparFitV_"+QString::number(i)] -> setText(QString::number(pmAt(ip)[1]));
         if( state == Qt::Checked ){
-            idToLineEdit["DPparFitErr_"+QString::number(i)] -> setText(QString::number(pmAt(ip)[4]));
-            idToLineEdit["DPparFitGC_"+QString::number(i)] -> setText(QString::number(pmAt(ip)[5]));
+            idToLineEdit["DPparFitErr_"+QString::number(i)] -> setText(fitStatText(pmAt(ip)[4]));
+            idToLineEdit["DPparFitGC_"+QString::number(i)] -> setText(fitStatText(pmAt(ip)[5]));
         }
         else{
             idToLineEdit["DPparFitErr_"+QString::number(i)] -> setText(QString::number(0));
@@ -3562,21 +3917,164 @@ void ksemawc::AdjTheta(){
 }
 
 
+void ksemawc::setConformal(int n, bool on){
+    // A conformal layer grows replicating the interface it lies on: it rides that
+    // roughness rigidly instead of developing one of its own, so its own roughness is
+    // meaningless and is forced to 0. It keeps a constant thickness, equal to the nominal
+    // one: it supplies no half sub-layer on either side and gives up nothing, see
+    // roughnessProfile(). The corrugation propagates up through a conformal chain, whose
+    // interfaces all share one realisation in BUILDER, and it is taken up by the medium
+    // above the chain and by the first non-conformal layer below it, 3*sigma each.
+    if(isGuiMuted()) return;
+    if(n<1 || n>stack.nLayers()) return;
+    qDebug()<<"-> setConformal layer"<<n<<" ="<<on;
+    stack.layers[n-1].conformal=on;
+    pmCf[n]=on?1:0;
+    QDoubleSpinBox* sbRg=idToDoubleSpinBox.value(wRg(n),nullptr);
+    if(on){
+        stack.layers[n-1].roughness.value=0.;
+        pmRg[n][1]=0.;
+        if(sbRg!=nullptr){
+            QSignalBlocker block(sbRg);//the value is imposed, not edited by the user
+            sbRg->setValue(0.);
+        }
+    }
+    if(sbRg!=nullptr)
+        sbRg->setEnabled(!on);
+    AdjRoughMax();
+}
+
+
+void ksemawc::relaxRoughMax(){
+    // Lift every roughness ceiling back to the widget default. Needed BEFORE the layer
+    // panel is repopulated: the maxima still describe the previous stack, so writing a
+    // valid roughness into a row whose old limit was tighter would silently clamp it
+    // (moving/inserting layers shuffles which limit belongs to which row).
+    for(int i=1;i<=std::max(m_maxLayerRow, stack.nLayers());i++)
+        if(QDoubleSpinBox* sb=idToDoubleSpinBox.value(wRg(i),nullptr))
+            sb->setMaximum(RG_SPINBOX_MAX);
+}
+
+
 void ksemawc::AdjRoughMax(){
-    double d,dUP,rghMax;
-    for(int i=1;i<=N_LAYER_MAX;i++){
-        int iKind=idToComboBox[wCB3(i)] ->currentIndex();
-        if(iKind>0){
-            d=idToDoubleSpinBox[wD(i)] ->value();
-            dUP=d;
-            if(i>1)
-               dUP=idToDoubleSpinBox[wD(i-1)] ->value();
-            rghMax=min(d/3.,dUP/3.);
-            idToDoubleSpinBox[wRg(i)] ->setMaximum(rghMax);
+    // Geometric limit imposed by the roughness model built in BUILDER(): a rough
+    // interface is rendered as a double sub-layer 6*sigma thick, 3*sigma charged to
+    // the layer above it and 3*sigma to the layer below it. Without conformal layers
+    // layer i must therefore keep a non-negative bulk part,
+    //     ds[i] = D[i] - 3*(Rg[i] + Rg[i+1]) >= 0
+    // and Rg[i] enters both its own constraint and the one of the layer above:
+    //     Rg[i] <= min( D[i]/3 - Rg[i+1] , D[i-1]/3 - Rg[i-1] )
+    // A conformal chain changes who pays what, so the limit is not computed from these
+    // expressions but by rgLimit() below, through roughnessProfile().
+    // The previous limit, min(D[i],D[i-1])/3, ignored the roughness of the adjacent
+    // interfaces and let the user set values that wiped the layer out of the optical
+    // stack. An over-limit entry is now replaced by the maximum allowed, and a
+    // spinbox sitting on its ceiling has its number shown in red.
+    // While the panel is being repopulated the rows are half old / half new, and a
+    // limit computed on that mixed state would permanently clamp a valid roughness.
+    // SetModel()/RefreshModel() call this again once the stack is fully written.
+    if(isGuiMuted()) return;
+    if(m_inAdjRoughMax) return;// setMaximum() clamps the value and re-emits valueChanged
+    m_inAdjRoughMax=true;
+    auto dsbVal=[this](const QString& key)->double{
+        QDoubleSpinBox* sb=idToDoubleSpinBox.value(key,nullptr);
+        return sb!=nullptr ? sb->value() : 0.;
+    };
+    // Thickness of layer k in nm. A bulk row (kind 0) displays mm, everything else nm
+    // (cf. SetModel/SaveSetting): comparing the raw spinbox value against a roughness
+    // in nm would cap the neighbour of a 3.2 mm substrate at ~1 nm.
+    auto dNm=[this,&dsbVal](int k)->double{
+        QComboBox* cb=idToComboBox.value(wCB3(k),nullptr);
+        double v=dsbVal(wD(k));
+        return (cb!=nullptr && cb->currentIndex()==0) ? v/1.E-6 : v;
+    };
+    int nL=ui->sB_PAR_51_2 -> value();
+    // Snapshot of the stack as the GUI currently shows it
+    const int NB=nL+2;
+    std::vector<double> D(NB,0.), Rg(NB,0.);
+    std::vector<bool>   conf(NB,false);
+    for(int k=1;k<=nL;k++){
+        D[k]=dNm(k);
+        Rg[k]=dsbVal(wRg(k));
+        QCheckBox* cb=idToCheckBox.value(wCf(k),nullptr);
+        conf[k]=(cb!=nullptr && cb->isChecked() && k<nL);
+    }
+    auto isConf=[&conf,nL](int k)->bool{ return k>=1 && k<=nL && conf[k]; };
+    // Largest Rg[m] that keeps every ds >= 0. Each ds is linear in Rg[m] - one roughness
+    // can feed several interfaces through a conformal chain - so two evaluations of
+    // roughnessProfile() give the slope and the limit exactly, whatever the chain shape.
+    // "who" reports which layer runs out of bulk first: it is the one to name in the
+    // tooltip, and it is not necessarily m itself.
+    auto rgLimit=[&](int m, int& who)->double{
+        std::vector<double> rg0(Rg), rg1(Rg), eff(NB,0.), ds0(NB,0.), ds1(NB,0.);
+        bool cArr[N_LAYER_HARD_MAX+2]={};//roughnessProfile wants a plain bool array
+        for(int k=1;k<=nL && k<=N_LAYER_HARD_MAX;k++) cArr[k]=conf[k];
+        rg0[m]=0.; rg1[m]=1.;
+        roughnessProfile(nL, D.data(), rg0.data(), cArr, eff.data(), ds0.data());
+        roughnessProfile(nL, D.data(), rg1.data(), cArr, eff.data(), ds1.data());
+        double lim=RG_SPINBOX_MAX;
+        who=0;
+        for(int j=1;j<=nL;j++){
+            double slope=ds0[j]-ds1[j];//thickness eaten per nm of Rg[m]
+            if(slope>1.e-9 && ds0[j]/slope<lim){
+                lim=ds0[j]/slope;
+                who=j;
+            }
+        }
+        return (lim<0.) ? 0. : lim;
+    };
+    int nLoop=std::max(m_maxLayerRow,nL);
+    for(int i=1;i<=nLoop;i++){
+        QDoubleSpinBox* sbRg=idToDoubleSpinBox.value(wRg(i),nullptr);
+        QComboBox*      cbK =idToComboBox.value(wCB3(i),nullptr);
+        if(sbRg==nullptr || cbK==nullptr) continue;
+        bool constrained=false;
+        int  whoMax=0;//layer whose bulk vanishes first, named in the tooltip
+        double rghMax=100.;
+        double d=(i<=nL) ? dNm(i) : 0.;
+        // A layer with no thickness is not part of the optical stack (BUILDER skips it),
+        // so it neither needs a limit nor imposes one on its neighbours. Without this a
+        // newly inserted layer, which starts at D=0, would pin its own and the adjacent
+        // roughness to max=0 and leave those spinboxes stuck at zero.
+        if(i<=nL && isConf(i))
+            rghMax=0.;//conformal: the roughness is imposed to 0, the spinbox is disabled
+        else if(i<=nL && cbK->currentIndex()>0 && d>0.){//film with a thickness: the trim applies
+            constrained=true;
+            rghMax=floorRoughness(rgLimit(i,whoMax),sbRg->decimals());
+        }
+        sbRg->setMaximum(rghMax);//an over-limit value is replaced by the maximum
+        // 0.05 = half of the last displayed digit (the spinbox shows 1 decimal)
+        bool atMax=constrained && sbRg->value()>=rghMax-0.05;
+        // Recolour through the palette, NOT setStyleSheet(): a style sheet hands the
+        // widget over to QStyleSheetStyle, which repaints the whole spinbox and drops
+        // the enabled/disabled background coming from the theme palette; clearing it
+        // afterwards does not restore that background. Only Active/Inactive Text is
+        // overridden, so a disabled row keeps its greyed-out look, and an empty
+        // QPalette restores plain inheritance.
+        if(atMax){
+            QPalette pal=sbRg->palette();
+            pal.setColor(QPalette::Active,  QPalette::Text, Qt::red);
+            pal.setColor(QPalette::Inactive,QPalette::Text, Qt::red);
+            sbRg->setPalette(pal);
         }
         else
-            idToDoubleSpinBox[wRg(i)] ->setMaximum(100.);
+            sbRg->setPalette(QPalette());
+        // Name the layer that actually sets the ceiling. The old text quoted a fixed
+        // "D/3 - roughness of the adjacent interfaces", which says nothing when the binding
+        // constraint comes from the layer above, or when the other interfaces have already
+        // eaten part of the bulk (the limit is then (D - 3*sum of the others)/3, not D/3).
+        if(!constrained || whoMax<1)
+            sbRg->setToolTip(QString());
+        else if(whoMax==i)
+            sbRg->setToolTip(QString("max %1 nm: 3*sigma is taken from this layer (D = %2 nm),"
+                                     " whose remaining thickness must stay >= 0")
+                             .arg(rghMax,0,'f',1).arg(dNm(i),0,'f',1));
+        else
+            sbRg->setToolTip(QString("max %1 nm: set by layer %2 (D = %3 nm), from which this"
+                                     " roughness also takes 3*sigma")
+                             .arg(rghMax,0,'f',1).arg(whoMax).arg(dNm(whoMax),0,'f',1));
     }
+    m_inAdjRoughMax=false;
 }
 
 
@@ -3634,7 +4132,7 @@ void ksemawc::SaveProject(){
         this,
         tr("Filename to save"),
         pathroot+"/"+subfnproject,
-        "Semaw Project (*.Spj)");
+        "SEMAW Project (*.Spj)");
     if(!fnproject.contains(".Spj"))
         fnproject=fnproject+".Spj";
     QFile file(fnproject);
@@ -3676,7 +4174,10 @@ void ksemawc::SaveSetting(int iCall){
             Layer& l        = stack.layers[i-1];
             l.materialIndex = idToComboBox[wCB1(i)]->currentIndex() + 1;
             l.type          = idToComboBox[wCB3(i)]->currentIndex();
-            l.roughness.value     = idToDoubleSpinBox[wRg(i)]->value();
+            QCheckBox* cf=idToCheckBox.value(wCf(i),nullptr);
+            l.conformal = (cf!=nullptr && cf->isChecked() && i<stack.nLayers());
+            //a conformal layer replicates the interface below: no roughness of its own
+            l.roughness.value     = l.conformal ? 0. : idToDoubleSpinBox[wRg(i)]->value();
             l.nonUniformity.value = idToDoubleSpinBox[wNu(i)]->value();
             if(l.type == 0){
                 l.thickness.value = idToDoubleSpinBox[wD(i)]->value() / 1.E-6; // mm→nm
@@ -3691,6 +4192,7 @@ void ksemawc::SaveSetting(int iCall){
                 l.slopeNGrad.value = idToDoubleSpinBox[wSd(i)]->value();
             }
         }
+        stackFitColumnsFromPm(stack);// the fit columns as the fit panel and the fits left them
         stackToPm(stack);
         // The dSB_PM_71..89 widgets are named in the legacy pm convention
         // (fEMA materials 1-15 → pmFe, ThetaEli 1-4 → pmTe); use pmAtLegacy so
@@ -3705,8 +4207,8 @@ void ksemawc::SaveSetting(int iCall){
                 pmAt(ip)[1]=std::abs(pmAt(ip)[1]);
             idToLineEdit["DPparFitV_"+QString::number(i)] -> setText(QString::number(pmAt(ip)[1]));
             if( state == Qt::Checked ){
-                idToLineEdit["DPparFitErr_"+QString::number(i)] -> setText(QString::number(pmAt(ip)[4]));
-                idToLineEdit["DPparFitGC_"+QString::number(i)] -> setText(QString::number(pmAt(ip)[5]));
+                idToLineEdit["DPparFitErr_"+QString::number(i)] -> setText(fitStatText(pmAt(ip)[4]));
+                idToLineEdit["DPparFitGC_"+QString::number(i)] -> setText(fitStatText(pmAt(ip)[5]));
             }
             else{
                 idToLineEdit["DPparFitErr_"+QString::number(i)] -> setText(QString::number(0));
@@ -3762,15 +4264,7 @@ void ksemawc::SaveSetting(int iCall){
                 pmAt(ip)[1]=Valore.toDouble();
 
                 //check value
-                if((ip>=1 && ip<=99) || (ip>=496 && ip<=594) || (ip>=897 && ip<=996))//D, Rg, oscillators
-                    if(pmAt(ip)[1]<.0)
-                        pmAt(ip)[1]=0.;
-                if(ip>=694 && ip<=891){//Nu (694-792) + EMA fractions (793-891)
-                    if(pmAt(ip)[1]<.0)
-                        pmAt(ip)[1]=0.;
-                    if(pmAt(ip)[1]>1.)
-                        pmAt(ip)[1]=1.;
-                }
+                clampPmValue(ip);
                 idToLineEdit["DPparFitV_"+QString::number(j)] -> setText(QString::number(pmAt(ip)[1]));//eventually correct the value
 
                 //qDebug()<<"\tSavePanFit:  j="<<j<<" n1="<<n1<<" n2="<<n2<<" ip="<<ip<<" pm["<<ip<<"][1]="<<pmAt(ip)[1];
@@ -4060,6 +4554,8 @@ void ksemawc::SaveSetting(int iCall){
     par[15][1]=ui->cBteE2 -> currentText().toDouble();
     par[16][1]=ui->cBteE3 -> currentText().toDouble();
     par[17][1]=ui->cBteE4 -> currentText().toDouble();
+    par[13][1]=deltaChoice[ui->cB_deltaPeriod->currentIndex()];
+    chooseDelta(par[13][1]);
     state=ui->checkBox_deltaConnect->checkState();
     par[13][2]=0.;
     iDelCon=0;
@@ -4104,7 +4600,7 @@ void ksemawc::SaveSetting(int iCall){
     nlayer=ui->sB_PAR_51_2 -> value();
     par[51][2]=nlayer;
     state=ui->checkB_PAR_52_2 -> checkState ();
-    if(state==Qt::Unchecked)
+    if(state==Qt::Unchecked || !symmetricRearAllowed())//only with a bulk as last layer
         par[52][2]=0;
     else
         par[52][2]=1;
@@ -4119,13 +4615,18 @@ void ksemawc::SaveSetting(int iCall){
             par[50+i][1]++;
             par[50+i][3]=idToComboBox[wCB3(i)] -> currentIndex();
             par[50+i][3]++;
-            if(nint(par[50+i][1])==1) par[53][2]=i;//puntatore strato incognito
         }
         else{
             par[50+i][1]=0;
             par[50+i][3]=0;
         }
     }
+    // Pointer to the unknown layer, the last one made of material 1: on the whole stack, as the
+    // loop above stops at N_LAYER_MAX, and reset, because material 1 can be in no layer at all.
+    par[53][2]=0;
+    for(int i=1;i<=stack.nLayers();i++)
+        if(stack.layers[i-1].materialIndex==1)
+            par[53][2]=i;
     svalue=ui->DP_PAR_55_2 -> text();
     par[55][2]=svalue.toDouble();
     par[34][5]=npp;
@@ -4199,9 +4700,21 @@ void ksemawc::SaveSetting(int iCall){
             out << stack.layers[i-1].materialIndex << "\t" << (stack.layers[i-1].type + 1);
             for(int a = 0; a < 8; a++)
                 for(int j = 1; j <= 4; j++)
-                    out << "\t" << QString::number(pmPtrs[a][i][j], 'g', 7);
+                    out << "\t" << QString::number(pmPtrs[a][i][j], 'g', a==7 ? 9 : 7);//pmNu: its 8 decimals
             out << "\n";
         }
+        // Conformal flags in their own trailing block: appending a column to the
+        // [STACK_V2] rows would desynchronise the stream-based reader on older files.
+        // Written only when at least one layer is conformal, so projects that do not
+        // use the feature stay byte-identical to the previous format.
+        bool anyConf=false;
+        for(int i = 1; i <= N; i++) if(stack.layers[i-1].conformal) anyConf=true;
+        if(anyConf){
+            out << "[CONFORMAL]\n" << N << "\n";
+            for(int i = 1; i <= N; i++)
+                out << (stack.layers[i-1].conformal ? 1 : 0) << (i<N ? "\t" : "\n");
+        }
+        writeEmissionBlock(out);// the settings of the emission, when they are not the defaults
     }
     file.close();
     qDebug()<<"exit from SaveSetting";
@@ -4429,6 +4942,35 @@ void ksemawc::SaveFnk(){
 }
 
 
+// A file-nk the project names but that is not there: the project was saved on another PC, or the
+// file was moved or renamed. Without it the material has no n,k and the spectra that use it come
+// out as NaN, so the user is asked to fix it, with the files of similar name as a hint.
+static void warnMissingNk(QWidget* parent,int ifile,const QString& fn){
+    QFileInfo fi(fn);
+    QString stem=fi.completeBaseName();//e.g. BSG_corningEagleXG.1
+    stem.remove(QRegularExpression("\\.\\d+$"));//BSG_corningEagleXG: any version of it
+    QString hint;
+    if(!fi.dir().exists())
+        hint="The folder "+fi.absolutePath()+" does not exist either.";
+    else{
+        QStringList similar=fi.dir().entryList(QStringList(stem+"*.nk"),QDir::Files,QDir::Name);
+        if(similar.isEmpty())
+            hint="No file with a similar name is in that folder.";
+        else
+            hint="In that folder there is: "+similar.mid(0,5).join(", ")+(similar.size()>5 ? ", ..." : "")+".";
+    }
+    QMessageBox msgBox(parent);
+    msgBox.setIcon(QMessageBox::Warning);
+    msgBox.setText("The file-nk #"+QString::number(ifile)+" of this project is missing:\n"+fn);
+    msgBox.setInformativeText("The project was probably saved on another PC, or the file has been moved or renamed. "
+                              "Until this is fixed the material of this file has no n,k, and the spectra that use it come out as NaN.\n\n"
+                              +hint+"\n\nPlease load the right file with the button \"Load nk_"+QString::number(ifile)
+                              +"\" and save the project again.");
+    msgBox.setStandardButtons(QMessageBox::Ok);
+    msgBox.exec();
+}
+
+
 void ksemawc::Setnk(int ifile){
     //if(ifn==0){
     if(fnk[ifile].contains("mate/aa999") || fnk[ifile].isEmpty()){
@@ -4440,7 +4982,10 @@ void ksemawc::Setnk(int ifile){
     }
     QFile file(fnk[ifile]);
     if (!file.open (QIODevice::ReadOnly | QIODevice::Text)){
-        msgErrLoad("Setn",fnk[ifile]);
+        if(!fnk[ifile].isEmpty() && !QFileInfo::exists(fnk[ifile]))
+            warnMissingNk(this,ifile,fnk[ifile]);
+        else
+            msgErrLoad("Setn",fnk[ifile]);
         return;
     }
     qDebug()<<"->Setnk("<<ifile<<" with fnk["<<ifile<<"]="<<fnk[ifile];
@@ -4483,6 +5028,7 @@ void ksemawc::Setnk(int ifile){
 
 
 void ksemawc::mDwUp(int iLayer, int Dw1UpM1){
+    stackFitColumnsFromPm(stack);// the fit columns move with the layer, as they are now
     if(Dw1UpM1 == 1)
         stack.moveDown(iLayer - 1);  // 0-based index
     else
@@ -4958,11 +5504,13 @@ void ksemawc::MCRange(){
     double Lmin=0.,Lmax=1.E+20,vmin,vmax;
     QString str;
     Qt::CheckState state1;
-    for(int ink=1;ink<=8;ink++){
-        str=idToLineEdit["WLminNK"+QString::number(ink)] -> text();
-        vmin=str.toDouble();
-        str=idToLineEdit["WLmaxNK"+QString::number(ink)] -> text();
-        vmax=str.toDouble();
+    for(int ink=1;ink<=N_CNK_USER_MAX;ink++){//every file-nk, as SPADA loads them all (the rows from 9 are built by the code)
+        QLineEdit* leMin=idToLineEdit.value("WLminNK"+QString::number(ink),nullptr);
+        QLineEdit* leMax=idToLineEdit.value("WLmaxNK"+QString::number(ink),nullptr);
+        if(!leMin || !leMax)
+            continue;
+        vmin=leMin->text().toDouble();
+        vmax=leMax->text().toDouble();
         if(vmin != 0.) Lmin=max(Lmin,vmin);
         if(vmax != 0.) Lmax=min(Lmax,vmax);
     }
@@ -5038,9 +5586,17 @@ void ksemawc::MCRange(){
 
 
 void ksemawc::updateMatenk(int index, QString newName){
-    for(int i=1;i<=15;i++){
-        idToComboBox["cB_cnk"+QString::number(i)+"a"]-> setItemText(index,newName);
-        idToComboBox["cB_cnk"+QString::number(i)+"b"]-> setItemText(index,newName);
+    // Rows 1-15 come from the .ui, rows 16..N_CNK_USER_MAX and the special input/output
+    // media N_CNK_SPEC_START..N_CNK_MAX are built at runtime by cloning the item list of
+    // cB_cnk1a: they must be renamed too, otherwise they keep showing the placeholder
+    // "nk-N" instead of the loaded material name.
+    const QString suffixes[2] = {"a", "b"};
+    for(int i=1;i<=N_CNK_MAX;i++){
+        for(const QString& suf : suffixes){
+            QComboBox* cb = idToComboBox.value("cB_cnk"+QString::number(i)+suf, nullptr);
+            if(cb && index >= 0 && index < cb->count())
+                cb->setItemText(index,newName);
+        }
     }
     // Renaming items can clear the popup view's row-hidden flags, so re-assert
     // the nk-file filter to keep only the loaded nk files visible.
@@ -5186,6 +5742,7 @@ void ksemawc::SetModel(const int &){
     qDebug()<<"-> SetModel with Dnl="<<Dnl;
     setGuiMute(true);
     if(nlayer != stack.nLayers()){
+        stackFitColumnsFromPm(stack);// the fit columns move with the layers, as they are now
         if(Dnl > 0)
             stack.layers.insert(stack.layers.begin(), Dnl, Layer{});
         else if(Dnl < 0)
@@ -5205,6 +5762,7 @@ void ksemawc::SetModel(const int &){
     {
         int nL = stack.nLayers();
         ensureLayerRow(nL);
+        relaxRoughMax();//stale ceilings would clamp the roughness written below
         int nLoop = std::max(m_maxLayerRow, nL);
     for(int i=1;i<=nLoop;i++){
         bool vis=(i<=nL);
@@ -5216,6 +5774,8 @@ void ksemawc::SetModel(const int &){
         idToDoubleSpinBox[wDk(i)]->setVisible(vis);
         idToDoubleSpinBox[wKc(i)]->setVisible(vis);
         idToDoubleSpinBox[wRg(i)]->setVisible(vis);
+        if(QCheckBox* cf=idToCheckBox.value(wCf(i),nullptr))
+            cf->setVisible(vis && i<nL);//the last layer has nothing below to conform to
         idToDoubleSpinBox[wSd(i)]->setVisible(vis);
         idToDoubleSpinBox[wNu(i)]->setVisible(vis);
         idToPushButton["pBmUp"+QString::number(i)]->setVisible(vis);
@@ -5273,6 +5833,17 @@ void ksemawc::SetModel(const int &){
                 idToDoubleSpinBox[wSd(i)] ->setValue(l.slopeNGrad.value);
                 idToDoubleSpinBox[wNu(i)] ->setValue(l.nonUniformity.value);
             }
+            // Conformal flag: mirrors the stack, the toggle itself must not fire here.
+            // A conformal layer has no roughness of its own, so its spinbox is read-only.
+            if(QCheckBox* cf=idToCheckBox.value(wCf(i),nullptr)){
+                QSignalBlocker block(cf);
+                cf->setEnabled(i<nL);
+                cf->setChecked(l.conformal && i<nL);
+            }
+            if(l.conformal && i<nL){
+                idToDoubleSpinBox[wRg(i)] ->setValue(0.);
+                idToDoubleSpinBox[wRg(i)] ->setEnabled(false);
+            }
         } else{
             idToComboBox[wCB1(i)]->setEnabled(false);
             idToComboBox[wCB3(i)]->setEnabled(false);
@@ -5291,6 +5862,31 @@ void ksemawc::SetModel(const int &){
     for(int i=1;i<=N_CNK_MAX;i++)
         idToDoubleSpinBox[emaKey(i)] -> setValue(pmFe[i][1]);
     setGuiMute(false);
+    refreshSymmetricRear();//the last layer may have changed: layers added, removed, moved, loaded
+    AdjRoughMax();//apply the geometric roughness limits to the just-loaded stack
+}
+
+
+// "Symmetric on 2nd face" (par[52][2]): ASSEMBLER replaces the last interface with the mirror image
+// of all that is in front of it, which needs a last layer that is a bulk, the only one that is not
+// coherent. With a film as last layer the option is not accepted.
+bool ksemawc::symmetricRearAllowed() const{
+    return stack.nLayers()>0 && stack.layers.back().type==0;
+}
+
+
+// The box follows the last layer: enabled with a bulk, unchecked and disabled with a film, and then
+// the flag goes to 0. Called whenever the last layer can change, its kind or the stack.
+void ksemawc::refreshSymmetricRear(){
+    const bool allowed=symmetricRearAllowed();
+    if(!allowed){
+        ui->checkB_PAR_52_2->setChecked(false);
+        par[52][2]=0;
+    }
+    ui->checkB_PAR_52_2->setEnabled(allowed);
+    ui->checkB_PAR_52_2->setToolTip(allowed ?
+        "The rear face of the last bulk gets the mirror image of all that is in front of it" :
+        "Accepted only if the last layer is a bulk (not coherent)");
 }
 
 
@@ -5352,8 +5948,10 @@ void ksemawc::RefreshModel(){
     if(isGuiMuted())
         return;
     qDebug()<<"-> RefreshModel";
-    for(int i=1;i<=std::max(m_maxLayerRow, stack.nLayers());i++){
-        if(i <= stack.nLayers()){
+    relaxRoughMax();//stale ceilings would clamp the roughness written below
+    const int nL=stack.nLayers();
+    for(int i=1;i<=std::max(m_maxLayerRow, nL);i++){
+        if(i <= nL){
             Layer& l        = stack.layers[i-1];
             l.type          = idToComboBox[wCB3(i)]->currentIndex();
             l.materialIndex = idToComboBox[wCB1(i)]->currentIndex() + 1;
@@ -5396,6 +5994,17 @@ void ksemawc::RefreshModel(){
                 idToDoubleSpinBox[wSd(i)] ->setValue(l.slopeNGrad.value);
                 idToDoubleSpinBox[wNu(i)] ->setValue(l.nonUniformity.value);
             }
+            // Conformal flag: mirrors the stack, the toggle itself must not fire here.
+            // A conformal layer has no roughness of its own, so its spinbox is read-only.
+            if(QCheckBox* cf=idToCheckBox.value(wCf(i),nullptr)){
+                QSignalBlocker block(cf);
+                cf->setEnabled(i<nL);
+                cf->setChecked(l.conformal && i<nL);
+            }
+            if(l.conformal && i<nL){
+                idToDoubleSpinBox[wRg(i)] ->setValue(0.);
+                idToDoubleSpinBox[wRg(i)] ->setEnabled(false);
+            }
         } else{
             idToComboBox[wCB1(i)]->setEnabled(false);
             idToComboBox[wCB3(i)]->setEnabled(false);
@@ -5412,6 +6021,8 @@ void ksemawc::RefreshModel(){
     //refresh EMA fraction — all user materials + special media
     for(int i=1;i<=N_CNK_MAX;i++)
         idToDoubleSpinBox[emaKey(i)] -> setValue(pmFe[i][1]);
+    refreshSymmetricRear();//the kind of the last layer may have changed
+    AdjRoughMax();//the layer kind decides whether the 3*sigma trim applies
 }
 
 
@@ -5775,44 +6386,55 @@ void ksemawc::saveNKsim(){
 
 
 void ksemawc::saveSim(){
-    int ierr,iok=1;
-    QString fn2s;
-    fn2s = QFileDialog::getSaveFileName(
-                this,
-                "Filename to save",
-                pathroot+"expo/",
-                "dat file (*.dat)");
-    QFile file(fn2s);
-    if( file.exists() ){
+    // The simulated measurements (expo/MisSim.dat) go into a folder chosen by the user, and
+    // with them the absorption by layer (expo/AbsEL.dat) when PlotAbsEL ran on the same model
+    static QString lastDir;
+    QString dir=QFileDialog::getExistingDirectory(this,"Folder where to save the simulation",
+                                                  lastDir.isEmpty() ? pathroot+"expo/" : lastDir);
+    if(dir.isEmpty())
+        return;//cancelled
+    const QString expo=pathroot+"expo/";
+    if(QDir(dir).canonicalPath()==QDir(expo).canonicalPath()){
+        //copying a file onto itself would delete it (copyFileOverwrite removes the target first)
+        QMessageBox::information(this,"Save Meas Sim","The simulation is already in "+expo+
+                                 "\nwhere SEMAW writes it: choose another folder.");
+        return;
+    }
+    lastDir=dir;
+    QStringList names={"MisSim.dat"};
+    QString note;
+    if(!m_absELKey.isEmpty() && QFile::exists(expo+"AbsEL.dat")){
+        if(m_absELKey==m_misSimKey)
+            names<<"AbsEL.dat";
+        else
+            note="The absorption by layer was computed on a model different from the one of the simulation, "
+                 "so AbsEL.dat has not been saved.\nRun Simulate and PlotAbsEL on the same model to save both.";
+    }
+    QDir target(dir);
+    QStringList existing;
+    for(const QString& n : names)
+        if(target.exists(n))
+            existing<<n;
+    if(!existing.isEmpty()){
         QMessageBox msgBox;
-        msgBox.setText("The file already exist!");
+        msgBox.setText(existing.join(", ")+(existing.size()>1 ? " already exist" : " already exists")+" in "+dir+"!");
         msgBox.setInformativeText("Do you want to save anyway?");
         msgBox.setStandardButtons(QMessageBox::Save | QMessageBox::No);
         msgBox.setDefaultButton(QMessageBox::Save);
-        int ret = msgBox.exec();
-        switch (ret) {
-        case QMessageBox::Save:
-            // Save was clicked
-            iok=1;
-            break;
-        case QMessageBox::No:
-            // Cancel was clicked
-            iok=0;
-            break;
-        }
+        if(msgBox.exec()!=QMessageBox::Save)
+            return;
     }
-    if(iok==1){
-        qDebug()<< "fMisSim= "<<fMisSim;
-        qDebug()<< "fn2s= "<<fn2s;
-        // QFile::copy (no shell) — safe with '+'/spaces/long names in fn2s.
-        ierr = copyFileOverwrite(fMisSim, fn2s) ? 0 : 1;
-        if(ierr != 0){
-            qWarning()<<"Error copying MisSim.dat!!!";
-            msgErrLoad("saveSim","Error copying MisSim.dat!!!");
+    for(const QString& n : names){
+        // QFile::copy (no shell) — safe with '+'/spaces/long names in the path.
+        if(!copyFileOverwrite(expo+n, target.filePath(n))){
+            qWarning()<<"Error copying"<<n;
+            msgErrLoad("saveSim","Error copying "+n+" into "+dir);
+            return;
         }
-        else
-            qDebug()<<"MisSim saved as "<<fn2s;
+        qDebug()<<n<<"saved in"<<dir;
     }
+    if(!note.isEmpty())
+        QMessageBox::information(this,"Save Meas Sim","MisSim.dat saved in "+dir+".\n\n"+note);
 }
 
 
@@ -6014,8 +6636,8 @@ void ksemawc::refreshFitPar(){
                 idToLineEdit["DPparFitErr_"+QString::number(j)] -> setEnabled(true);
                 idToLineEdit["DPparFitGC_"+QString::number(j)] -> setEnabled(true);
                 n_fresh++;
-                idToLineEdit["DPparFitErr_"+QString::number(j)] -> setText(QString::number(pmAt(ip)[4]));
-                idToLineEdit["DPparFitGC_"+QString::number(j)] -> setText(QString::number(pmAt(ip)[5]));
+                idToLineEdit["DPparFitErr_"+QString::number(j)] -> setText(fitStatText(pmAt(ip)[4]));
+                idToLineEdit["DPparFitGC_"+QString::number(j)] -> setText(fitStatText(pmAt(ip)[5]));
             }
         }
         else{
@@ -6260,8 +6882,8 @@ void ksemawc::PanFitChoice(){
                     idToLineEdit["DPparFitV_"+QString::number(j)] -> setText(QString::number(pmAt(ip)[1]));
                     state=idToCheckBox["chBeParFit_"+QString::number(j)]-> checkState();
                     if( state == Qt::Checked ){
-                        idToLineEdit["DPparFitErr_"+QString::number(j)] -> setText(QString::number(pmAt(ip)[4]));
-                        idToLineEdit["DPparFitGC_"+QString::number(j)] -> setText(QString::number(pmAt(ip)[5]));
+                        idToLineEdit["DPparFitErr_"+QString::number(j)] -> setText(fitStatText(pmAt(ip)[4]));
+                        idToLineEdit["DPparFitGC_"+QString::number(j)] -> setText(fitStatText(pmAt(ip)[5]));
                     }
                     else{
                         idToLineEdit["DPparFitErr_"+QString::number(j)] -> clear();
@@ -6558,6 +7180,8 @@ void ksemawc::Simula(){
                             ms.measures[ic-1].error[i-1]=ms.measures[ic-1].value[i-1]*INSTR[3]+DL;
                         if(ic==3 || ic==4 || ic==5)
                             ms.measures[ic-1].error[i-1]=ms.measures[ic-1].value[i-1]*(INSTR[3]+INSTR[4])+DL;
+                        if(ic==6)
+                            ms.measures[ic-1].error[i-1]=pdsError(ms.measures[ic-1].value[i-1]);
                     }
                     else if(ic>=7 && ic<=14)
                         ms.measures[ic-1].error[i-1]=0.01;
@@ -6695,6 +7319,7 @@ void ksemawc::CalcMis(std::vector<std::vector<double>>& mc){
     teta[3]=ui->dSB_PM_87_1->value();
     teta[4]=ui->dSB_PM_88_1->value();
     teta[5]=ui->dSB_PM_89_1->value();
+    chooseDelta(deltaChoice[ui->cB_deltaPeriod->currentIndex()]);
     state=ui->checkBox_deltaConnect->checkState();
     int iDelCon=0;
     if(state==Qt::Checked)
@@ -6768,7 +7393,7 @@ void ksemawc::CalcMis(std::vector<std::vector<double>>& mc){
             iShemispherical=false;
             if(DATO[7+2*(j-1)]!=0 || DATO[8+2*(j-1)]!=0){
                 ASSEMBLER(i,2+j,teta[j+1],vot);
-                del=vot[5][2];//Delta
+                del=deltaAsMeasured(vot[5][2]);//Delta
                 if(iDelCon==1){
                     if(i==1){
                         delOld[j-1]=del;
@@ -6807,12 +7432,12 @@ void ksemawc::CalcMis(std::vector<std::vector<double>>& mc){
                 Yp[i-1]=mc[ic][i];
                 if(ic<=5)
                     Yp[i-1]=Yp[i-1]*100.;
-                if(ic<=6)
-                    FM=FM+pow((mc[ic][i]-ms.measures[ic-1].value[i-1])/ms.measures[ic-1].error[i-1],2.)/NeV;
-                else{
-                    FM=FM+pow((mc[ic][i]-ms.measures[ic-1].value[i-1]-Nperiod*Dperiod)/ms.measures[ic-1].error[i-1],2.)/NeV;
-                    Yp[i-1]=Yp[i-1]-Nperiod*Dperiod;
+                double diff=mc[ic][i]-ms.measures[ic-1].value[i-1];
+                if(ic==7 || ic==9 || ic==11 || ic==13){
+                    diff=deltaDifference(mc[ic][i],ms.measures[ic-1].value[i-1]);//at each wavelength, as FSEM: the curves can cross +-180 degrees apart
+                    Yp[i-1]=Yp[i-1]-Nperiod*Dperiod;//the curve moves as a whole
                 }
+                FM=FM+pow(diff/ms.measures[ic-1].error[i-1],2.)/NeV;
             }
             par[35+ic][1]=sqrt(FM);
             if(ic<=6)
@@ -6859,6 +7484,7 @@ void ksemawc::CalcMis(std::vector<std::vector<double>>& mc){
         stream<<"\n";
     }
     file.close();
+    m_misSimKey=absModelKey();
 }
 
 
@@ -7030,34 +7656,240 @@ void ksemawc::PlotAve(){
 }
 
 
+// The material J as the emission and the AM1.5G currents describe it: its number and the source of n and k.
+static QString describeMaterial(int J){
+    const int src=nint(cnk[J].nSrc);
+    QString d=src==0 ? QString("n=%1 k=%2").arg(cnk[J].nConst).arg(cnk[J].kConst)
+                     : src<=7 ? QString("oscillators of Fit#%1").arg(src)
+                              : QFileInfo(fnk[src-7]).fileName();
+    if(nint(cnk[J].emaSrc)>=0)
+        d+=", EMA";
+    return QString("material %1 (%2)").arg(J).arg(d);
+}
+
+
+// A spectrum of Workspace/stnd, as the averages of Simula read it: a line of information, a line with the number of
+// points, followed by "nm" when the wavelengths are in nm (otherwise they are in Angstrom), then the points, wavelength
+// and weight. lam in nm. False if the file cannot be read or has less than two points.
+static bool readStandardSpectrum(const QString& path,QString& info,std::vector<double>& lam,std::vector<double>& w){
+    QFile file(path);
+    if(!file.open(QIODevice::ReadOnly | QIODevice::Text))
+        return false;
+    QTextStream stream(&file);
+    info=stream.readLine().simplified();
+    const QString line=stream.readLine().simplified();
+    const int n=line.section(' ',0,0).toInt();
+    const double a2nm=line.contains("nm") ? 1. : 0.1;
+    lam.clear();
+    w.clear();
+    for(int i=0;i<n && !stream.atEnd();i++){
+        double x=0.,y=0.;
+        stream>>x>>y;
+        if(stream.status()!=QTextStream::Ok)
+            break;
+        lam.push_back(x*a2nm);
+        w.push_back(y);
+    }
+    return lam.size()>=2;
+}
+
+
+// The current density, in mA/cm2, of the photons of a spectrum absorbed with the fraction A. The spectrum is the power
+// P[k], in W/m2, in the bin around lamS[k] (nm, increasing): the bins end half way between the points, the first and
+// the last are as wide as the next one, and the power is uniform in each. A is known at lamA (nm, increasing) and
+// linear between two of its points; a NaN marks a wavelength left out, and the intervals next to it are not counted.
+// The integral is exact: on each piece between the points of both grids A(lambda)*lambda is a parabola, which
+// Simpson's rule integrates exactly. With A=1 it gives the photons that arrive where A is known.
+static double photonCurrent(const std::vector<double>& lamA,const std::vector<double>& A,
+                            const std::vector<double>& lamS,const std::vector<double>& P){
+    const double hPl=6.62607015e-34,cL=299792458.,qE=1.602176634e-19;
+    const size_t nS=lamS.size();
+    if(nS<2 || lamA.size()<2)
+        return 0.;
+    std::vector<double> edge(nS+1);
+    edge[0]=lamS[0]-(lamS[1]-lamS[0])/2.;
+    for(size_t k=1;k<nS;k++)
+        edge[k]=(lamS[k-1]+lamS[k])/2.;
+    edge[nS]=lamS[nS-1]+(lamS[nS-1]-lamS[nS-2])/2.;
+    double sum=0.;// W/m2 times nm
+    size_t k=0;
+    for(size_t i=0;i+1<lamA.size();i++){
+        const double x0=lamA[i],x1=lamA[i+1];
+        if(!std::isfinite(A[i]) || !std::isfinite(A[i+1]) || x1<=x0)
+            continue;
+        auto f=[&](double x){ return (A[i]+(A[i+1]-A[i])*(x-x0)/(x1-x0))*x; };
+        while(k>0 && edge[k]>x0)
+            k--;
+        for(;k<nS && edge[k]<x1;k++){
+            const double a=std::max(x0,edge[k]),b=std::min(x1,edge[k+1]);
+            if(b>a)
+                sum+=P[k]/(edge[k+1]-edge[k])*(b-a)/6.*(f(a)+4.*f((a+b)/2.)+f(b));
+        }
+    }
+    return sum*1e-9*qE/(hPl*cL)*0.1;// A/m2 to mA/cm2
+}
+
+
+// A window of text of its own, not modal, made once and filled again at each call: name is its objectName.
+static void showTextWindow(QWidget* parent,const QString& name,const QString& title,const QString& text){
+    auto* dlg=parent->findChild<QDialog*>(name);
+    if(!dlg){
+        dlg=new QDialog(parent);
+        dlg->setObjectName(name);
+        dlg->setModal(false);
+        auto* box=new QVBoxLayout(dlg);
+        auto* edit=new QPlainTextEdit(dlg);
+        edit->setObjectName(name+"Text");
+        edit->setReadOnly(true);
+        edit->setLineWrapMode(QPlainTextEdit::NoWrap);
+        box->addWidget(edit);
+        auto* buttons=new QDialogButtonBox(QDialogButtonBox::Close,dlg);
+        QObject::connect(buttons,&QDialogButtonBox::rejected,dlg,&QDialog::close);
+        box->addWidget(buttons);
+    }
+    auto* edit=dlg->findChild<QPlainTextEdit*>(name+"Text");
+    QFont font=QFontDatabase::systemFont(QFontDatabase::FixedFont);// the size of the font of the program
+    if(!QFontInfo(font).fixedPitch()){// the columns need one
+        font=QFont("Monospace");
+        font.setStyleHint(QFont::TypeWriter);
+        font.setFixedPitch(true);
+    }
+    if(parent->font().pointSizeF()>0.)
+        font.setPointSizeF(parent->font().pointSizeF());
+    edit->setFont(font);
+    edit->setPlainText(text);
+    dlg->setWindowTitle(title);
+    const QFontMetrics fm(font);
+    int width=0;
+    const QStringList lines=text.split('\n');
+    for(const QString& l : lines)
+        width=std::max(width,fm.horizontalAdvance(l));
+    dlg->resize(std::min(width+2*fm.horizontalAdvance('x')+60,1400),
+                std::min(int(lines.size())*fm.lineSpacing()+120,900));
+    dlg->show();
+    dlg->raise();
+    dlg->activateWindow();
+}
+
+
+// The current density of the photons of the AM1.5G spectrum absorbed by each layer, with the absorptance (%) that
+// PlotAbsEL computed at the wavelengths wwl[1..NeV]; left[i] marks a wavelength left out. The spectrum is ISO 9050
+// (Workspace/stnd/ISO9050.txt, AM1.5 global, left as it is): its weights are the fractions of the power in steps of
+// 5 nm between 300 and 2500 nm, that is S(lambda)*dlambda normalised to a sum of 1. The conversion is made here only:
+// the power in the 5 nm around a point is weight*1000 W/m2, that is a spectral irradiance of weight*200 W/(m2 nm).
+static QString am15Currents(const Stack& stack,const std::vector<double>& wwl,
+                            const std::vector<std::vector<double>>& ABS,const std::vector<bool>& left,
+                            double thetaDeg,int pol){
+    const QString spectrumFile="stnd/ISO9050.txt";
+    QStringList out;
+    out<<"Current density of the photons of the AM1.5G spectrum absorbed by each layer"
+       <<"project: "+QFileInfo(fnproject).fileName();
+    QString info;
+    std::vector<double> lamS,w;
+    if(!readStandardSpectrum(pathroot+spectrumFile,info,lamS,w)){
+        out<<"the spectrum "+pathroot+spectrumFile+" cannot be read: no current is computed";
+        return out.join('\n');
+    }
+    const double step=lamS[1]-lamS[0];
+    std::vector<double> P(w.size());// W/m2 in the bin of each point
+    for(size_t k=0;k<w.size();k++)
+        P[k]=1000.*w[k];
+    out<<QString("spectrum: %1 (%2, AM1.5 global, %3-%4 nm). The weight of a point is the fraction of")
+                 .arg(spectrumFile).arg(info).arg(lamS.front()).arg(lamS.back())
+       <<QString("  the power in its %1 nm: spectral irradiance = weight*%2 W/(m2 nm), 1000 W/m2 in all")
+                 .arg(step).arg(1000./step)
+       <<QString("absorptance: that of PlotAbsEL, at theta = %1 deg with %2 light%3").arg(thetaDeg)
+             .arg(pol==1 ? "s-polarized" : pol==2 ? "p-polarized" : "unpolarized")
+             .arg(pol==1 || pol==2 ? " (sunlight is unpolarized)" : "");
+    const int NeV=static_cast<int>(wwl.size())-1,N=stack.nLayers();
+    std::vector<double> lam,one;
+    double lo=1e300,hi=-1e300;
+    bool anyLeft=false;
+    for(int i=1;i<=NeV;i++){
+        lam.push_back(wwl[i]);
+        one.push_back(left[i] ? NAN : 1.);
+        anyLeft=anyLeft || left[i];
+        if(!left[i]){
+            lo=std::min(lo,wwl[i]);
+            hi=std::max(hi,wwl[i]);
+        }
+    }
+    // the wavelengths of PlotAbsEL in increasing order, as photonCurrent wants them
+    std::vector<size_t> order(lam.size());
+    for(size_t i=0;i<order.size();i++)
+        order[i]=i;
+    std::sort(order.begin(),order.end(),[&](size_t a,size_t b){ return lam[a]<lam[b]; });
+    auto sorted=[&](const std::vector<double>& v){
+        std::vector<double> o(v.size());
+        for(size_t i=0;i<v.size();i++)
+            o[i]=v[order[i]];
+        return o;
+    };
+    const std::vector<double> lamSorted=sorted(lam);
+    const double edgeLo=lamS.front()-(lamS[1]-lamS[0])/2.,edgeHi=lamS.back()+(lamS.back()-lamS[lamS.size()-2])/2.;
+    const double from=std::max(lo,edgeLo),to=std::min(hi,edgeHi);
+    if(!(to>from)){
+        out<<QString("the wavelengths of the simulation, %1-%2 nm, are out of the spectrum: no current is computed")
+                 .arg(lo).arg(hi);
+        return out.join('\n');
+    }
+    out<<QString("photons between %1 and %2 nm, where both the absorptance and the spectrum are known%3")
+             .arg(from).arg(to).arg(anyLeft ? "; the wavelengths left out (see the message) are not counted" : "")
+       <<""
+       <<QString("%1  %2  %3  %4").arg("layer",5).arg("thickness (nm)",16).arg("J (mA/cm2)",10).arg("material");
+    double absorbed=0.;
+    for(int j=1;j<=N;j++){
+        std::vector<double> a(NeV);
+        for(int i=1;i<=NeV;i++)
+            a[i-1]=left[i] ? NAN : (ABS[i][j]>-1. ? ABS[i][j]/100. : 0.);
+        const double J=photonCurrent(lamSorted,sorted(a),lamS,P);
+        absorbed+=J;
+        const Layer& l=stack.layers[j-1];
+        out<<QString("%1  %2  %3  %4").arg(j,5).arg(l.thickness.value,16,'g',7).arg(J,10,'f',3)
+                 .arg(describeMaterial(l.materialIndex)+(l.type==0 ? ", bulk" : ""));
+    }
+    const double incident=photonCurrent(lamSorted,sorted(one),lamS,P);
+    out<<""
+       <<QString("%1  %2").arg("absorbed in the stack",24).arg(absorbed,9,'f',3)// under the column of J
+       <<QString("%1  %2").arg("reflected or transmitted",24).arg(incident-absorbed,9,'f',3)
+       <<QString("%1  %2").arg("incident",24).arg(incident,9,'f',3);
+    return out.join('\n');
+}
+
+
 void ksemawc::PlotAbsEL(){
+    // SaveSetting comes first because it can change NeV, on which the arrays below are
+    // sized together with the number of layers. The model is read from stack, as BUILDER
+    // and ASSEMBLER do: par[50+i] is refreshed only up to N_LAYER_MAX.
+    SaveSetting(-1);
+    // the file of a previous run would outlive a run that is refused or fails
+    const QString fname=pathroot+"expo/AbsEL.dat";
+    m_absELKey.clear();
+    QFile::remove(fname);
+    if(auto* old=findChild<QDialog*>("absCurrentWindow"))
+        old->hide();
+    const int Nlayers=stack.nLayers();
+    if(Nlayers<1)
+        return;
     std::vector <int> LastMediumAtWl(NeV+1);
-    double vosi[6][3],denom;
-    std::vector <double> wwl(NeV+1),x(NeV+1),y(NeV+1),ErrXp(NeV+1),ErrYp(NeV+1),Trasm1(NeV+1);
-    std::vector<std::vector<double>> ABS(NeV+1, std::vector<double>(10, 0.0));
+    double vosi[6][3];
+    std::vector <double> wwl(NeV+1),x(NeV+1),y(NeV+1),ErrXp(NeV+1),ErrYp(NeV+1);
+    std::vector<std::vector<double>> ABS(NeV+1, std::vector<double>(Nlayers+1, 0.0));
     fill_n(ErrXp.data(), NeV+1, 0.);
     fill_n(ErrYp.data(), NeV+1, 0.);
-    fill_n(Trasm1.data(), NeV+1, 1.);
-    std::vector<std::vector<long double>> Ps(NeV+1, std::vector<long double>(11, 0.0));
-    std::vector<std::vector<long double>> Pp(NeV+1, std::vector<long double>(11, 0.0));
-    std::vector<std::vector<std::complex<long double>>> Bs(NeV+1, std::vector<std::complex<long double>>(11, 0.0));
-    std::vector<std::vector<std::complex<long double>>> Cs(NeV+1, std::vector<std::complex<long double>>(11, 0.0));
-    std::vector<std::vector<std::complex<long double>>> Bp(NeV+1, std::vector<std::complex<long double>>(11, 0.0));
-    std::vector<std::vector<std::complex<long double>>> Cp(NeV+1, std::vector<std::complex<long double>>(11, 0.0));
-    complex<double> irup,irdw,irup2,irdw2,mups,mupp,mdws,mdwp,pq,ir[10], NQ, MUS, DELTA;
-    int icol,ivnkdw,ivnkup,s1p2u3, LastMedium,ivnk;
+    complex<double> irup,irdw,irup2,irdw2,mups,mupp,mdws,mdwp,pq,irj, NQ, MUS, DELTA;
+    int icol,ivnkup,s1p2u3,ivnk;
     double VNK[N_CNK_HARD_MAX+1][3];
-    SaveSetting(-1);
 
     s1p2u3=nint(par[35][2]);
     double teta=par[6][1]*deg2rad;
-    int iFirstCoe=1;
-    int Nlayers=nint(par[51][2]);
-    ivnkdw=CNK_OUT_SF;//output medium for SF measurements
     ivnkup=CNK_IN_SF; //refractive index of input medium for SF measurements
     int iRD=1;//redraw the Absorptance plot
+    // ASSEMBLER puts on the rear face of a last bulk the mirror image of all that is in front of
+    // it: those layers have no row of their own, so their absorption cannot be shown
+    const bool symmetricRear=nint(par[52][2])==1 && stack.layers[Nlayers-1].type==0;
 
-    qDebug() << "plot Abs at each layer of " << QString::number(nint(par[51][2]))<<" at theta="<<par[6][1]<<" with polarization "<<s1p2u3<<" Nlayers="<<Nlayers<<" ivnkdw="<<ivnkdw;
+    qDebug() << "plot Abs at each layer of " << QString::number(Nlayers)<<" at theta="<<par[6][1]<<" with polarization "<<s1p2u3;
 
     //set wwl array
     for(int i=1;i<=NeV;i++){
@@ -7066,177 +7898,204 @@ void ksemawc::PlotAbsEL(){
             ABS[i][j]=-1.1;
     }
 
-    //verify LastMedium at each wl
+    //verify LastMedium at each wl: the first layer that absorbs all the light reaching it
+    int nOut=0;//wavelengths left out
+    double wlOutMin=1.e+20,wlOutMax=0.;
     for(int i=1;i<=NeV;i++){
         COSVNK(VNK,i);
         irup=complex<double>(VNK[ivnkup][1],-VNK[ivnkup][2]);
-        irup2=irup*irup;
         pq=pow(irup*sin(teta),2.);// (n_input*sin(teta))**2.
         LastMediumAtWl[i]=Nlayers+1;//i.e. the medium after the last layer
         for(int j=1;j<=Nlayers;j++){
-            int iWorn=0;
-            if(nint(par[50+j][3])==1 && j>1)
-                iWorn=1;
-            ivnk=static_cast<int>(par[50+j][1]);//index of the material to be assigned to the ii layer
-            ir[j]=complex<double>(VNK[ivnk][1],-VNK[ivnk][2]);
-            NQ=ir[j]*ir[j];
+            const Layer& lay=stack.layers[j-1];
+            ivnk=lay.materialIndex;//index of the material to be assigned to the ii layer
+            irj=complex<double>(VNK[ivnk][1],-VNK[ivnk][2]);
+            NQ=irj*irj;
             MUS=sqrt(NQ-pq);
-            DELTA=2.*PIG*pmAt(j)[1]*MUS/wwl[i];
+            DELTA=2.*PIG*lay.thickness.value*MUS/wwl[i];
             if(std::abs(imag(DELTA))>ABSmax) {
-                //if(i==iwl2print)
                 LastMediumAtWl[i]=j;
                 break;
             }
-            if(iWorn==1 && LastMediumAtWl[j]!=j){
-                QMessageBox msgBox;
-                msgBox.setText("ATTENTION!!!");
-                msgBox.setInformativeText("The procedure is not valid for the actual layer model and it will be aborted!");
-                msgBox.setStandardButtons(QMessageBox::Ok);
-                msgBox.setDefaultButton(QMessageBox::Ok);
-                msgBox.exec();
-                return;
-            }
+        }
+        if(symmetricRear && LastMediumAtWl[i]==Nlayers+1){
+            LastMediumAtWl[i]=0;//left out: the light reaches the mirrored coating
+            nOut++;
+            wlOutMin=min(wlOutMin,wwl[i]);
+            wlOutMax=max(wlOutMax,wwl[i]);
         }
         if(i==iwl2print) qDebug()<<"LastMediumAtWl["<<i<<"]="<<LastMediumAtWl[i];
     }
+    if(nOut>0){
+        QString why="The symmetric coating on the rear face is not handled, and the light reaches it";
+        QMessageBox msgBox;
+        msgBox.setText("ATTENTION!!!");
+        if(nOut==NeV)
+            msgBox.setInformativeText("The procedure is not valid for the actual layer model and it will be aborted!\n"+why+".");
+        else
+            msgBox.setInformativeText(QString("The procedure is not valid for the actual layer model between %1 and %2 nm:\n"
+                                              "these wavelengths are left out. ").arg(wlOutMin).arg(wlOutMax)+why+" there.");
+        msgBox.setStandardButtons(QMessageBox::Ok);
+        msgBox.setDefaultButton(QMessageBox::Ok);
+        msgBox.exec();
+        if(nOut==NeV)
+            return;
+    }
+
+    // The stack is cut into the parts ASSEMBLER combines by irradiances: coherent groups, rough
+    // interfaces of a bulk and ideal interfaces, with a bulk between two of them. Each part is
+    // described by R, T from above, R1, T1 from below and what its layers absorb in the two
+    // cases; the light ends in the last medium, which keeps all it receives when it is a layer.
+    struct Part {
+        int below=0;//the layer under the part: the bulk towards the next part, or the last medium
+        double R[2]={0.,0.},R1[2]={0.,0.},T[2]={1.,1.},T1[2]={1.,1.};
+        std::vector<double> A[2],A1[2];//by layer, for the light from above and from below
+    };
+    auto fromBuilder=[&](Part& part){
+        part.R[0]=layerAbs.Rs;   part.R[1]=layerAbs.Rp;
+        part.R1[0]=layerAbs.R1s; part.R1[1]=layerAbs.R1p;
+        part.T[0]=layerAbs.Ts;   part.T[1]=layerAbs.Tp;
+        part.T1[0]=layerAbs.T1s; part.T1[1]=layerAbs.T1p;
+        part.A[0]=layerAbs.s;    part.A[1]=layerAbs.p;
+        part.A1[0]=layerAbs.s1;  part.A1[1]=layerAbs.p1;
+    };
 
     //computing at each wavelength
     for(int i=1;i<=NeV;i++){
+        const int LastMedium=LastMediumAtWl[i];
+        if(LastMedium==0)
+            continue;//left out above: its ABS stays below -1, so it is neither saved nor plotted
         //refractive indices @ wl
         COSVNK(VNK,i);
+        irup=complex<double>(VNK[ivnkup][1],-VNK[ivnkup][2]);
+        pq=pow(irup*sin(teta),2.);// (n_input*sin(teta))**2.
 
-        //set last medium
-        ivnkdw=CNK_OUT_SF;
-        LastMedium=LastMediumAtWl[i];
-        if(LastMedium<Nlayers+1){
-            ivnkdw=nint(par[50+LastMedium][1]);
-            for(int m=LastMedium+1;m<=Nlayers+1;m++){
-                Ps[i][m]=0.;
-                Pp[i][m]=0.;
+        std::vector<Part> parts;
+        int k=1;//the interface between layer k-1 (or the input medium) and layer k
+        while(true){
+            Part part;
+            layerAbs.on=true;
+            if(k<LastMedium && stack.layers[k-1].type>0){//coherent group, down to a bulk or the last medium
+                int ncoe=1;
+                while(k+ncoe<LastMedium && k+ncoe<=Nlayers && stack.layers[k+ncoe-1].type>0)
+                    ncoe++;
+                BUILDER(i,1,k,ncoe,pq,vosi);
+                fromBuilder(part);
+                part.below=k+ncoe;
             }
-        }
-        //loop on the layers
-        for(int iLayer=1;iLayer<=LastMedium;iLayer++){
-            if(i==iwl2print){
-                qDebug()<<"\n|PlotAbsEL@wl="<<ms.lambda[iwl2print-1]<<"> for-loop with iLayer="<<iLayer<<"<="<<LastMedium;
+            else if(k==LastMedium && k<=Nlayers && stack.layers[k-1].type>0){
+                // a film where the light ends: the interface into it, with its roughness
+                BUILDER(i,1,k,0,pq,vosi);
+                fromBuilder(part);
+                part.below=k;
             }
-            if(iLayer==1 && (nint(par[51][3])==1 || LastMedium==1)){//the first layer is inchoerent or completely absorbing
+            else if(k<=Nlayers && stack.layers[k-1].roughness.value>0.){//rough interface of a bulk
+                BUILDER(i,1,k,1,pq,vosi);
+                fromBuilder(part);
+                part.below=k;
+            }
+            else{//ideal interface, as in ASSEMBLER: A=0, so T=1-R
+                ivnkup=(k==1) ? CNK_IN_SF : stack.layers[k-2].materialIndex;
+                ivnk=(k<=Nlayers) ? stack.layers[k-1].materialIndex : CNK_OUT_SF;
                 irup=complex<double>(VNK[ivnkup][1],-VNK[ivnkup][2]);
-                pq=pow(irup*sin(teta),2.);// (n_input*sin(teta))**2.
-                if(i==iwl2print)
-                    qDebug()<<"\t Incoherent ivnkup="<<ivnkup<<" nup="<<VNK[ivnkup][1]<<" kup="<<-VNK[ivnkup][2];
-                ivnkdw=nint(par[51][1]);//refractive index of first layer
-                irup=complex<double>(VNK[ivnkup][1],-VNK[ivnkup][2]);
+                irdw=complex<double>(VNK[ivnk][1],-VNK[ivnk][2]);
                 irup2=irup*irup;
-                pq=pow(irup*sin(teta),2.);// (n_input*sin(teta))**2.
-                irdw=complex<double>(VNK[ivnkdw][1],-VNK[ivnkdw][2]);
                 irdw2=irdw*irdw;
                 mups=sqrt(irup2-pq);
                 mupp=irup2/mups;
                 mdws=sqrt(irdw2-pq);
                 mdwp=irdw2/mdws;
-                double atten=exp(-4.*PIG*pmD[1][1]/wwl[i]*imag(-mdws));
-                double RaS=pow(std::abs((mups-mdws)/(mups+mdws)),2.);
-                double RaP=pow(std::abs((mupp-mdwp)/(mupp+mdwp)),2.);
-                //double TaS=1.-RaS;//T=1-R because A=0 at the interface
-                //double TaP=1.-RaP;
-                //double R1aS=RaS;
-                //double R1aP=RaP;
-                if(i==iwl2print){
-                    qDebug()<<"The first layer is inchoerent with first interface:";
-                    qDebug()<<"nUP="<<VNK[ivnkup][1]<<" kUP="<<VNK[ivnkup][2]<<" nDW="<<VNK[ivnkdw][1]<<" kDW="<<VNK[ivnkdw][2]<<" d="<<pmD[1][1];
-                    qDebug()<<"atten="<<atten<<" RaS="<<RaS<<" RaP="<<RaP;
-                    qDebug()<<"2nd interface: call BUILDER: iFirstLayer=2 ncoe="<<Nlayers-1;
+                part.R[0]=part.R1[0]=pow(std::abs((mups-mdws)/(mups+mdws)),2.);
+                part.R[1]=part.R1[1]=pow(std::abs((mupp-mdwp)/(mupp+mdwp)),2.);
+                for(int pol=0;pol<2;pol++){
+                    part.T[pol]=part.T1[pol]=1.-part.R[pol];
+                    part.A[pol].assign(Nlayers+2,0.);
+                    part.A1[pol].assign(Nlayers+2,0.);
                 }
-                BUILDER(i,1,2,Nlayers-1,pq,vosi);
-                double RbS=vosi[2][1];
-                double RbP=vosi[2][2];
-                if(i==iwl2print) qDebug()<<"RbS="<<RbS<<" RbP="<<RbP;
-                //double TbS=vosi[1][1];
-                //double TbP=vosi[1][2];
-                //double R1bS=vosi[3][1];
-                //double R1bP=vosi[3][2];
-                double Abso=0.,Trans=0.;
-                if(s1p2u3==1 || s1p2u3==3){
-                    denom=(1.-RaS*RbS*atten*atten);
-                    Abso=(1.-RaS)*(1.-atten)*(1.+RbS*atten)/denom;
-                    Trans=(1.-RaS)*atten/denom;//Transmittance at the entrance of the "b" interface
-                }
-                if(s1p2u3==2 || s1p2u3==3){
-                    denom=(1.-RaP*RbP*atten*atten);
-                    Abso=Abso+(1.-RaP)*(1.-atten)*(1.+RbP*atten)/denom;
-                    Trans=Trans+(1.-RaP)*atten/denom;//Transmittance at the entrance of the "b" interface
-                }
-                if(s1p2u3==3){
-                    Abso=Abso/2.;
-                    Trans=Trans/2.;
-                }
-                ABS[i][1]=Abso*100.;
-                Trasm1[i]=Trans;
-                iFirstCoe=2;
+                part.below=k;
+                ivnkup=CNK_IN_SF;
             }
-            else{//thin layer
-                if(iLayer<LastMedium){
-                    BUILDER(i,1,iLayer,LastMedium-iLayer,pq,vosi);
-                    Bs[i][iLayer]=freCoeff[4][0];
-                    Cs[i][iLayer]=freCoeff[4][1];
-                    Bp[i][iLayer]=freCoeff[5][0];
-                    Cp[i][iLayer]=freCoeff[5][1];
-                    Ps[i][iLayer]=real(freCoeff[0][0]);
-                    Pp[i][iLayer]=real(freCoeff[0][1]);
-                    if(iLayer==iFirstCoe){
-                        Bs[i][iFirstCoe-1]=complex<double>(vosi[2][1],0.);//Rs full stack
-                        Bp[i][iFirstCoe-1]=complex<double>(vosi[2][2],0.);
-                    }
-                }
-                if(iLayer==LastMedium){
-                    irdw=complex<double>(VNK[ivnkdw][1],-VNK[ivnkdw][2]);
-                    NQ=irdw*irdw;
-                    MUS=sqrt(NQ-pq);
-                    Bs[i][iLayer]=complex<double>(1.,0.);
-                    Cs[i][iLayer]=MUS;
-                    Ps[i][iLayer]=real(Bs[i][iLayer]*conj(Cs[i][iLayer]));//Poynting vector s-pol
-                    Bp[i][iLayer]=complex<double>(1.,0.);
-                    Cp[i][iLayer]=NQ/MUS;
-                    Pp[i][iLayer]=real(Bp[i][iLayer]*conj(Cp[i][iLayer]));//Poynting vector p-pol
-                }
-            }
+            layerAbs.on=false;
+            parts.push_back(part);
+            if(part.below>=LastMedium)
+                break;
+            k=part.below+1;
         }
+
+        // The irradiances. S[m]: reflectance of everything from part m down, for the light that
+        // reaches it from the bulk above. Then, from the top: f, the light reaching part m from
+        // above; in the bulk below it, a going down from its top and c going up from its bottom;
+        // b=alfa*c, the light reaching part m from below.
+        const int K=static_cast<int>(parts.size());
+        std::vector<double> alfa(K,0.);
+        for(int m=0;m<K-1;m++){
+            const Layer& bulk=stack.layers[parts[m].below-1];
+            irj=complex<double>(VNK[bulk.materialIndex][1],-VNK[bulk.materialIndex][2]);
+            MUS=sqrt(irj*irj-pq);
+            alfa[m]=exp(-4.*PIG*bulk.thickness.value/wwl[i]*imag(-MUS));
+        }
+        std::vector<double> A(Nlayers+2,0.),Apol(Nlayers+2);
+        for(int pol=0;pol<2;pol++){
+            if((pol==0 && s1p2u3==2) || (pol==1 && s1p2u3==1))
+                continue;
+            std::vector<double> S(K);
+            S[K-1]=parts[K-1].R[pol];
+            for(int m=K-2;m>=0;m--){
+                const Part& q=parts[m];
+                double back=alfa[m]*alfa[m]*S[m+1];
+                S[m]=q.R[pol]+q.T[pol]*q.T1[pol]*back/(1.-q.R1[pol]*back);
+            }
+            fill(Apol.begin(),Apol.end(),0.);
+            double f=1.;
+            for(int m=0;m<K;m++){
+                const Part& q=parts[m];
+                double a=0.,c=0.,b=0.;
+                if(m<K-1){
+                    a=q.T[pol]*f/(1.-q.R1[pol]*alfa[m]*alfa[m]*S[m+1]);
+                    c=alfa[m]*S[m+1]*a;
+                    b=alfa[m]*c;
+                    Apol[q.below]+=(1.-alfa[m])*(a+c);//the bulk, on the way down and up
+                }
+                for(int j=1;j<=Nlayers;j++)
+                    Apol[j]+=f*q.A[pol][j]+b*q.A1[pol][j];
+                if(m==K-1 && q.below<=Nlayers)
+                    Apol[q.below]+=f*q.T[pol];//the last medium is a layer: it keeps what enters it
+                f=alfa[m]*a;
+            }
+            for(int j=1;j<=Nlayers;j++)
+                A[j]+=(s1p2u3==3) ? Apol[j]/2. : Apol[j];
+        }
+        for(int iLayer=1;iLayer<=min(LastMedium,Nlayers);iLayer++)
+            ABS[i][iLayer]=max(A[iLayer],0.)*100.;
     }
 
-    //Absorptance computing for thin layers
+    // save: one file, the wavelength and then the absorptance (%) of each layer in stack order.
+    // A layer behind the last medium gets no light: 0. The wavelengths left out are not written.
+    QFile file(fname);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)){
+        msgErrLoad("PlotAbsEL",fname);
+        return;
+    }
+    QTextStream out(&file);
+    out<<"x";
+    for(int j=1;j<=Nlayers;j++)
+        out<<"\tL"<<j;
+    out<<"\n";
     for(int i=1;i<=NeV;i++){
-        for(int iLayer=1;iLayer<=min(LastMediumAtWl[i],Nlayers);iLayer++){
-            if(ABS[i][iLayer]<-1. && iLayer<=LastMediumAtWl[i]){//absorptance must be computed
-                if(LastMediumAtWl[i]<iLayer)
-                    break;
-                ABS[i][iLayer]=0.;
-                if(s1p2u3==1 || s1p2u3==3)
-                    ABS[i][iLayer]=(Ps[i][iLayer]-Ps[i][iLayer+1])/Ps[i][iFirstCoe]*(1.-real(Bs[i][iFirstCoe-1]));
-                if(s1p2u3==2 || s1p2u3==3)
-                    ABS[i][iLayer]=ABS[i][iLayer]+(Pp[i][iLayer]-Pp[i][iLayer+1])/Pp[i][iFirstCoe]*(1.-real(Bp[i][iFirstCoe-1]));
-                if(s1p2u3==3)
-                    ABS[i][iLayer]=ABS[i][iLayer]/2.;
-                ABS[i][iLayer]=ABS[i][iLayer]*100.*Trasm1[i];
-                if(ABS[i][iLayer]<0.) ABS[i][iLayer]=0.;
-            }
-        }
+        if(LastMediumAtWl[i]==0)
+            continue;
+        out<<wwl[i];
+        for(int j=1;j<=Nlayers;j++)
+            out<<"\t"<<(ABS[i][j]>-1. ? ABS[i][j] : 0.);
+        out<<"\n";
     }
+    file.close();
+    m_absELKey=absModelKey();
 
-    //plot & save
+    //plot
     double Amin=1000.;
     double Amax=-1000.;
     for(int j=1;j<=Nlayers;j++){
-        // saving Abs to individual files
-        QString fname=pathroot+"expo/Abs#"+QString::number(j)+".dat";
-        QFile file(fname);
-        if (!file.open(QIODevice::WriteOnly | QIODevice::Text)){
-            msgErrLoad("PlotAbsEL",fname);
-            return;
-        }
-        QTextStream out(&file);
-        out<<"Lambda Absorptance Layer#"<<QString::number(j)<<"\n";
-        out<<QString::number(NeV)<<"\n";
         int Np=0;
         for(int i=1;i<=NeV;i++){
             if(ABS[i][j]>-1.){
@@ -7244,22 +8103,494 @@ void ksemawc::PlotAbsEL(){
                 y[Np]=ABS[i][j];
                 Amin=min(Amin,ABS[i][j]);
                 Amax=max(Amax,ABS[i][j]);
-                out<<x[Np]<<"\t"<<y[Np]<<"\n";
                 Np++;
             }
         }
-        file.close();
         if(Np>0){
             labelQwt="layer_"+QString::number(j);
-            icol=j-1;
-            if(icol>=7) icol=icol-6;
+            // The 7 colours, then the 6 non-black ones over and over: icol must stay inside
+            // myColor[]. The line style changes at every new round, so that two layers get
+            // the same curve only beyond layer 31.
+            static const Qt::PenStyle lineStyle[]={Qt::DotLine,Qt::DashLine,Qt::DashDotLine,
+                                                   Qt::DashDotDotLine,Qt::SolidLine};
+            icol=(j<=7) ? j-1 : 1+(j-8)%6;
+            penQwt=(j<=7) ? Qt::DotLine : lineStyle[(1+(j-8)/6)%5];
             PLOTline1bar2(1,iRD,icol,9,Np,x.data(),y.data(),ErrXp.data(),ErrYp.data());
+            penQwt=Qt::DotLine;
             if(iRD==1)
                 iRD=0;
         }
     }
     ui->DP_RXY_18_3 -> setText(QString::number(Amin));
     ui->DP_RXY_18_4 -> setText(QString::number(Amax));
+
+    // the current density of the AM1.5G photons absorbed by each layer, in a window of its own
+    std::vector<bool> left(NeV+1,false);
+    for(int i=1;i<=NeV;i++)
+        left[i]=LastMediumAtWl[i]==0;
+    showTextWindow(this,"absCurrentWindow","AM1.5G current density absorbed by each layer",
+                   am15Currents(stack,wwl,ABS,left,par[6][1],s1p2u3));
+}
+
+
+// The legend of PlotEmission. Its labels are too long for the legend on the right of the canvas
+// that PlotAbsEL uses: in a 500 px window it would take half of the width and a scroll bar. It goes
+// inside the canvas, in the top corner away from the highest point of the curves, or in the other
+// one, where it covers no curve; if both would cover one, above the canvas. ensureGraph takes it
+// away when the graph is drawn again.
+static void placeLegendInCanvas(QwtPlot* g){
+    g->insertLegend(nullptr);// the one PlotAbsEL leaves on the right
+    auto* legend=new QwtPlotLegendItem;
+    legend->setMaxColumns(1);
+    legend->setBackgroundMode(QwtPlotLegendItem::LegendBackground);
+    legend->setBackgroundBrush(QColor(255,255,255,220));
+    legend->setBorderPen(QPen(Qt::gray));
+    legend->setBorderRadius(3.);
+    legend->attach(g);
+    g->updateAxes();
+    g->updateLayout();
+    const QRectF canvas=g->canvas()->contentsRect();
+    const QwtScaleMap mx=g->canvasMap(QwtAxis::XBottom), my=g->canvasMap(QwtAxis::YLeft);
+    const QwtPlotItemList curves=g->itemList(QwtPlotItem::Rtti_PlotCurve);
+    double xTop=canvas.center().x(), yTop=1e300;
+    for(QwtPlotItem* it : curves){
+        auto* c=static_cast<QwtPlotCurve*>(it);
+        for(size_t i=0;i<c->dataSize();i++)
+            if(my.transform(c->sample(i).y())<yTop){
+                yTop=my.transform(c->sample(i).y());
+                xTop=mx.transform(c->sample(i).x());
+            }
+    }
+    // the curves drawn as segments, each tried at 9 points; straight on the canvas, so on a
+    // logarithmic axis too
+    auto covers=[&](const QRect& box){
+        const QRect area=box.adjusted(-3,-3,3,3);
+        for(QwtPlotItem* it : curves){
+            auto* c=static_cast<QwtPlotCurve*>(it);
+            for(size_t i=0;i+1<c->dataSize();i++){
+                const QPointF a(mx.transform(c->sample(i).x()), my.transform(c->sample(i).y()));
+                const QPointF b(mx.transform(c->sample(i+1).x()), my.transform(c->sample(i+1).y()));
+                for(int k=0;k<=8;k++){
+                    const QPointF p=a+k/8.*(b-a);
+                    if(area.contains(p.toPoint()))
+                        return true;
+                }
+            }
+        }
+        return false;
+    };
+    const bool topRight=xTop>canvas.center().x();
+    for(Qt::Alignment side : {topRight ? Qt::AlignLeft : Qt::AlignRight, topRight ? Qt::AlignRight : Qt::AlignLeft}){
+        legend->setAlignmentInCanvas(Qt::AlignTop|side);
+        if(!covers(legend->geometry(canvas))){
+            g->replot();
+            return;
+        }
+    }
+    legend->detach();
+    delete legend;
+    g->insertLegend(new QwtLegend(),QwtPlot::TopLegend);
+    g->replot();
+}
+
+
+void ksemawc::PlotEmission(){
+    // The photons a layer emits into either medium (emissionSpectrum), on the model the GUI
+    // shows, as PlotAbsEL: the settings from a dialog, the spectra in expo/Emission.dat and,
+    // at the wavelengths asked, A(u) and dphi/du in expo/EmissionAng.dat; the spectra, in photons
+    // s^-1 cm^-2 nm^-1 as in the file, on the graph of the absorptance with a logarithmic or a
+    // linear axis, as the dialog says; J0, eta and J(V) in a message.
+    SaveSetting(-1);
+    EmissionSettings s=m_emission;
+    if(!emissionDialog(s))
+        return;
+    m_emission=s;// kept even if the run fails, and saved with the project
+    // the files of a previous run would outlive a run that is refused, stopped or fails
+    QFile::remove(pathroot+"expo/Emission.dat");
+    QFile::remove(pathroot+"expo/EmissionAng.dat");
+    QProgressDialog pd(QString("Emission of layer %1").arg(s.layer),"Stop",0,NeV,this);
+    pd.setWindowModality(Qt::WindowModal);
+    pd.setMinimumDuration(500);
+    s.progress=[&pd](int done,int){
+        pd.setValue(done);
+        return !pd.wasCanceled();
+    };
+    const EmissionResult r=emissionSpectrum(s);
+    pd.reset();
+    if(!r.ok){
+        if(!r.stopped)
+            QMessageBox::warning(this,"Emission",r.error);
+        return;
+    }
+    const QString err=writeEmissionFiles(s,r);
+    if(!err.isEmpty())
+        msgErrLoad("PlotEmission",err);
+
+    //plot
+    const int n=static_cast<int>(r.lambda.size());
+    std::vector<int> ord(n);
+    for(int q=0;q<n;q++) ord[q]=q;
+    std::sort(ord.begin(),ord.end(),[&](int a,int b){ return r.lambda[a]<r.lambda[b]; });
+    std::vector<double> x(n),y(n),ErrXp(n,0.),ErrYp(n,0.);
+    // the axis: logarithmic from the decade above the highest point of either curve, s.decades
+    // down; linear from 0 to 5% above that point
+    double peak[2]={0.,0.};
+    for(int m=0;m<2;m++)
+        for(double v : r.phi[m])
+            if(std::isfinite(v))
+                peak[m]=std::max(peak[m],v);
+    const double peakMax=std::max(peak[0],peak[1]);
+    const double yTop=s.logY ? pow(10.,ceil(log10(peakMax))) : 1.05*peakMax;
+    const double yBottom=s.logY ? yTop*pow(10.,-s.decades) : 0.;
+    const char* side[2]={"front (input medium)","back (exit medium)"};
+    int iRD=1;
+    for(int m=0;m<2;m++){
+        if(!(peak[m]>0.))
+            continue;
+        for(int q=0;q<n;q++){
+            x[q]=r.lambda[ord[q]];
+            // phi <= 0 only where the emission is nil (the black body below the smallest double)
+            // or the integral over u is in its noise, the layer hardly absorbing: on the
+            // logarithmic axis it has no logarithm, and the curve leaves the canvas through the
+            // bottom there
+            const double v=r.phi[m][ord[q]];
+            y[q]=std::isfinite(v) && (v>0. || !s.logY) ? v : s.logY ? yBottom*1.e-3 : 0.;
+        }
+        labelQwt=side[m];
+        penQwt=Qt::SolidLine;
+        PLOTline1bar2(1,iRD,m==0 ? 1 : 5,9,n,x.data(),y.data(),ErrXp.data(),ErrYp.data());
+        penQwt=Qt::DotLine;
+        iRD=0;
+    }
+    if(iRD==0 && m_graphs[9]){// the graph is the absorptance's: its title, scale and legend are not;
+        // PLOTline1bar2 puts its axis back to linear when the absorptance is drawn again
+        QwtPlot* g=m_graphs[9];
+        g->setAxisTitle(QwtAxis::YLeft,QwtText(QString("Photons from layer %1 (s<sup>-1</sup> cm<sup>-2</sup> nm<sup>-1</sup>)")
+                                                   .arg(s.layer),QwtText::RichText));
+        if(s.logY){
+            g->setAxisScaleEngine(QwtAxis::YLeft,new QwtLogScaleEngine);
+            // a label at each decade up to 10 decades, at most 10 intervals beyond
+            g->setAxisScale(QwtAxis::YLeft,yBottom,yTop,ceil(s.decades/10.));
+        }
+        else// PLOTline1bar2 has left the axis linear
+            g->setAxisScale(QwtAxis::YLeft,yBottom,yTop);
+        placeLegendInCanvas(g);
+    }
+
+    QString text=QString("Layer %1 at %2 K, qV = %3 eV, uniform in the layer\n\n"
+                         "J0 into the input medium (front): %4 A/cm2\n"
+                         "J0 into the exit medium (back): %5 A/cm2\n"
+                         "eta = J0 back / J0 front = %6")
+                     .arg(s.layer).arg(s.T).arg(s.V).arg(r.J0[0],0,'g',4).arg(r.J0[1],0,'g',4).arg(r.eta,0,'g',4);
+    if(s.V>0.)
+        text+=QString("\n\nAt qV: J front %1 A/cm2, back %2 A/cm2").arg(r.J[0],0,'g',4).arg(r.J[1],0,'g',4);
+    if(r.tail)
+        text+=QString("\n\nTail with E_U = %1 meV below E_j = %2 eV (alpha %3 /cm)")
+                  .arg(s.EU*1e3).arg(r.Ej,0,'f',4).arg(r.alphaj,0,'g',3);
+    text+="\n\nSaved in expo/Emission.dat";
+    if(!r.ang.empty())
+        text+=" and expo/EmissionAng.dat";
+    QMessageBox box(this);
+    box.setWindowTitle("Emission");
+    box.setText(text);
+    if(!r.warnings.empty()){
+        QStringList w;
+        for(const QString& q : r.warnings)
+            w<<"- "+q;
+        box.setInformativeText("Warnings:\n"+w.join("\n"));
+    }
+    box.exec();
+}
+
+
+bool ksemawc::emissionDialog(EmissionSettings& s){
+    // The settings of PlotEmission, in a dialog made here so that the .ui stays as it is
+    QDialog dlg(this);
+    dlg.setObjectName("emissionDialog");
+    dlg.setWindowTitle("Emission of a layer (Kirchhoff)");
+    auto* form=new QFormLayout(&dlg);
+    const int N=std::max(1,stack.nLayers());
+    auto* layer=new QSpinBox;
+    layer->setObjectName("emLayer");
+    layer->setRange(1,N);
+    layer->setValue(std::clamp(s.layer,1,N));
+    auto* material=new QLabel;
+    auto showMaterial=[this,material](int j){
+        if(j<1 || j>stack.nLayers()){
+            material->clear();
+            return;
+        }
+        const Layer& l=stack.layers[j-1];
+        material->setText(QString("material %1%2").arg(l.materialIndex).arg(l.type==0 ? ", a bulk: not treated" : ""));
+    };
+    showMaterial(layer->value());
+    connect(layer,QOverload<int>::of(&QSpinBox::valueChanged),&dlg,showMaterial);
+    auto spin=[](const char* name,double lo,double hi,int dec,const char* suffix,double v){
+        auto* b=new QDoubleSpinBox;
+        b->setObjectName(name);
+        b->setRange(lo,hi);
+        b->setDecimals(dec);
+        b->setSuffix(suffix);
+        b->setValue(v);
+        return b;
+    };
+    auto* T=spin("emT",1.,5000.,2," K",s.T);
+    auto* V=spin("emV",0.,10.,4," eV",s.V);
+    auto* EU=spin("emEU",0.,1000.,2," meV",s.EU*1e3);
+    EU->setSpecialValueText("none: the material as it is");
+    auto* Ej=spin("emEj",0.,100.,4," eV",s.Ej);
+    Ej->setSpecialValueText("the steepest point of the edge");
+    auto* tol=new QLineEdit(QString::number(s.tol,'g',6));
+    tol->setObjectName("emTol");
+    auto* maxU=new QSpinBox;
+    maxU->setObjectName("emMaxU");
+    maxU->setRange(15,100000000);
+    maxU->setValue(s.maxU);
+    QStringList wl;
+    for(double w : s.angLambda)
+        wl<<QString::number(w,'g',15);
+    auto* ang=new QLineEdit(wl.join(' '));
+    ang->setObjectName("emAngLambda");
+    ang->setPlaceholderText("none, or nm separated by spaces");
+    auto* angN=new QSpinBox;
+    angN->setObjectName("emAngN");
+    angN->setRange(1,1000000);
+    angN->setValue(s.angN);
+    auto* yScale=new QComboBox;
+    yScale->setObjectName("emYScale");
+    yScale->addItems({"logarithmic","linear"});
+    yScale->setCurrentIndex(s.logY ? 0 : 1);
+    auto* decades=new QSpinBox;
+    decades->setObjectName("emDecades");
+    decades->setRange(1,20);
+    decades->setValue(s.decades);
+    decades->setEnabled(s.logY);
+    connect(yScale,QOverload<int>::of(&QComboBox::currentIndexChanged),decades,[decades](int i){ decades->setEnabled(i==0); });
+    form->addRow("Emitting layer",layer);
+    form->addRow("",material);
+    form->addRow("Temperature",T);
+    form->addRow("qV, splitting of the quasi-Fermi levels",V);
+    // the formula takes exp(qV/kT) out of the integral over the depth of the layer
+    // two lines by hand: QFormLayout cuts a label that wraps by itself
+    auto* uniform=new QLabel("uniform excitation: the same T and qV\nat every depth of the layer");
+    uniform->setObjectName("emUniform");
+    form->addRow("",uniform);
+    form->addRow("Urbach energy of the tail",EU);
+    form->addRow("Tail below",Ej);
+    form->addRow("Relative error of the integral over u",tol);
+    form->addRow("u points per wavelength at most",maxU);
+    form->addRow("Angular output at (nm)",ang);
+    form->addRow("u points of the angular output",angN);
+    form->addRow("y axis of the graph",yScale);
+    form->addRow("Decades shown on the logarithmic axis",decades);
+    auto* buttons=new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect(buttons,&QDialogButtonBox::accepted,&dlg,&QDialog::accept);
+    connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);
+    form->addRow(buttons);
+    if(dlg.exec()!=QDialog::Accepted)
+        return false;
+    // numbers with a point, whatever the locale: the [EMISSION] block writes them so
+    bool ok=false;
+    const double t=tol->text().trimmed().toDouble(&ok);
+    std::vector<double> lams;
+    bool okL=true;
+    for(const QString& q : ang->text().split(QRegularExpression("[\\s,;]+"),Qt::SkipEmptyParts)){
+        bool okq=false;
+        const double v=q.toDouble(&okq);
+        okL=okL && okq && v>0.;
+        lams.push_back(v);
+    }
+    if(!ok || !(t>0.) || !okL){
+        QMessageBox::warning(this,"Emission",!okL ? "The wavelengths of the angular output must be positive numbers in nm"
+                                                  : "The relative error must be a positive number, as 1e-6");
+        return false;
+    }
+    s.layer=layer->value();
+    s.T=T->value();
+    s.V=V->value();
+    s.EU=EU->value()/1e3;
+    s.Ej=Ej->value();
+    s.tol=t;
+    s.maxU=maxU->value();
+    s.angLambda=lams;
+    s.angN=angN->value();
+    s.logY=yScale->currentIndex()==0;
+    s.decades=decades->value();
+    return true;
+}
+
+
+QString ksemawc::writeEmissionFiles(const EmissionSettings& s,const EmissionResult& r){
+    // expo/Emission.dat: the spectra, with what they depend on and what came of them in the lines
+    // that begin with #; expo/EmissionAng.dat, when angular output was asked: A(u) and dphi/du.
+    // Returns the file that could not be written, or nothing.
+    const auto describe=describeMaterial;
+    long tot=0;
+    int most=0;
+    for(int q : r.nu){
+        tot+=q;
+        most=std::max(most,q);
+    }
+    QStringList head;
+    head<<QString("photons emitted by layer %1 by reciprocity (Kirchhoff): project %2").arg(s.layer).arg(fnproject)
+        <<QString("layer %1: %2").arg(s.layer).arg(describe(stack.layers[s.layer-1].materialIndex))
+        <<QString("front = the input medium, %1; back = the exit medium, %2; their k is taken as 0")
+              .arg(describe(CNK_IN_SF)).arg(describe(CNK_OUT_SF))
+        <<QString("T = %1 K, qV = %2 eV").arg(s.T).arg(s.V);
+    if(r.tail)
+        head<<QString("tail on the material of the layer: E_U = %1 meV below E_j = %2 eV, where alpha = %3 /cm "
+                      "and the slope of ln(alpha) is %4 /eV (%5)").arg(s.EU*1e3).arg(r.Ej,0,'f',4).arg(r.alphaj,0,'g',4)
+                      .arg(r.slopej,0,'f',1).arg(r.EjFine ? "from the oscillators, every meV" : "on the grid");
+    else
+        head<<"no tail: the material as it is";
+    head<<QString("integral over u: relative error asked %1, worst estimated %2; u points %3 on average, %4 at most")
+              .arg(s.tol).arg(r.worstIerr,0,'g',2).arg(r.nu.empty() ? 0. : double(tot)/r.nu.size(),0,'f',0).arg(most)
+        <<QString("J0 front = %1 A/cm2, J0 back = %2 A/cm2, eta = J0 back / J0 front = %3")
+              .arg(r.J0[0],0,'g',6).arg(r.J0[1],0,'g',6).arg(r.eta,0,'g',6)
+        <<QString("J at qV: front = %1 A/cm2, back = %2 A/cm2").arg(r.J[0],0,'g',6).arg(r.J[1],0,'g',6)
+        <<QString("relative error of J0 from the grid, by halving it: front %1, back %2")
+              .arg(r.J0gridErr[0],0,'g',2).arg(r.J0gridErr[1],0,'g',2);
+    for(const QString& w : r.warnings)
+        head<<"warning: "+w;
+    auto num=[](double v){ return QString::number(v,'g',10); };
+
+    const QString fname=pathroot+"expo/Emission.dat";
+    QFile file(fname);
+    if(!file.open(QIODevice::WriteOnly | QIODevice::Text))
+        return fname;
+    QTextStream out(&file);
+    for(const QString& h : head)
+        out<<"# "<<h<<"\n";
+    out<<"# phi in photons s^-1 cm^-2 nm^-1 at qV; eta = phi back / phi front; I = phi/(pi phi_bb exp(qV/kT)), "
+         "the sum on s and p of the integral of A u du over [0, n of the medium]; nu the u points used\n";
+    out<<"x\tPhiFront\tPhiBack\teta\tIfront\tIback\tnu\n";
+    for(size_t i=0;i<r.lambda.size();i++)
+        out<<num(r.lambda[i])<<"\t"<<num(r.phi[0][i])<<"\t"<<num(r.phi[1][i])<<"\t"
+           <<num(r.phi[0][i]>0. ? r.phi[1][i]/r.phi[0][i] : 0.)<<"\t"<<num(r.I[0][i])<<"\t"<<num(r.I[1][i])
+           <<"\t"<<r.nu[i]<<"\n";
+    file.close();
+    if(r.ang.empty())
+        return QString();
+
+    const QString fang=pathroot+"expo/EmissionAng.dat";
+    QFile fa(fang);
+    if(!fa.open(QIODevice::WriteOnly | QIODevice::Text))
+        return fang;
+    QTextStream oa(&fa);
+    for(int h=0;h<4;h++)
+        oa<<"# "<<head[h]<<"\n";
+    oa<<"# medium 0 = front, 1 = back; u = n sin(theta) in the medium, theta in degrees; A of the layer for the light "
+        "from the medium; dPhi/du in photons s^-1 cm^-2 nm^-1 per unit of u: summed on s and p and integrated over u, "
+        "phi of Emission.dat\n";
+    oa<<"x\tmedium\tu\ttheta\tAs\tAp\tdPhis_du\tdPhip_du\n";
+    for(const EmissionAngular& g : r.ang)
+        for(int m=0;m<2;m++)
+            for(size_t q=0;q<g.u[m].size();q++)
+                oa<<num(g.lambda)<<"\t"<<m<<"\t"<<num(g.u[m][q])<<"\t"<<num(asin(g.u[m][q]/g.nM[m])/deg2rad)<<"\t"
+                  <<num(g.A[m][0][q])<<"\t"<<num(g.A[m][1][q])<<"\t"<<num(g.dphi[m][0][q])<<"\t"<<num(g.dphi[m][1][q])<<"\n";
+    fa.close();
+    return QString();
+}
+
+
+void ksemawc::writeEmissionBlock(QTextStream& out){
+    // [EMISSION]: key=value lines, the last block of the project. Only for settings that are not
+    // the defaults, so that a project that does not use the emission stays as before; the reader of
+    // older versions stops before it.
+    const EmissionSettings d;
+    const EmissionSettings& e=m_emission;
+    if(e.layer==d.layer && e.T==d.T && e.V==d.V && e.EU==d.EU && e.Ej==d.Ej && e.tol==d.tol && e.maxU==d.maxU
+       && e.angLambda==d.angLambda && e.angN==d.angN && e.logY==d.logY && e.decades==d.decades)
+        return;
+    auto num=[](double v){ return QString::number(v,'g',15); };// what the dialog gives comes back the same
+    QStringList wl;
+    for(double w : e.angLambda)
+        wl<<num(w);
+    out<<"[EMISSION]\n"
+       <<"layer="<<e.layer<<"\n"
+       <<"T="<<num(e.T)<<"\n"
+       <<"V="<<num(e.V)<<"\n"
+       <<"EU="<<num(e.EU)<<"\n"
+       <<"Ej="<<num(e.Ej)<<"\n"
+       <<"tol="<<num(e.tol)<<"\n"
+       <<"maxU="<<e.maxU<<"\n"
+       <<"angLambda="<<wl.join(' ')<<"\n"
+       <<"angN="<<e.angN<<"\n"
+       <<"logY="<<(e.logY ? 1 : 0)<<"\n"
+       <<"decades="<<e.decades<<"\n";
+}
+
+
+void ksemawc::readEmissionBlock(QTextStream& in){
+    // the lines after [EMISSION], up to the end or to the next block: a key that is not known, or
+    // a value that is not a number, leaves the default
+    EmissionSettings e;
+    while(!in.atEnd()){
+        const QString line=in.readLine().trimmed();
+        if(line.startsWith('['))
+            break;
+        const int eq=line.indexOf('=');
+        if(eq<1)
+            continue;
+        const QString key=line.left(eq).trimmed(),val=line.mid(eq+1).trimmed();
+        bool ok=false;
+        if(key=="layer" || key=="maxU" || key=="angN" || key=="decades"){
+            const int v=val.toInt(&ok);
+            if(ok)
+                (key=="layer" ? e.layer : key=="maxU" ? e.maxU : key=="angN" ? e.angN : e.decades)=v;
+        }
+        else if(key=="logY"){
+            const int v=val.toInt(&ok);
+            if(ok)
+                e.logY=v!=0;
+        }
+        else if(key=="angLambda"){
+            e.angLambda.clear();
+            for(const QString& q : val.split(' ',Qt::SkipEmptyParts)){
+                const double v=q.toDouble(&ok);
+                if(ok)
+                    e.angLambda.push_back(v);
+            }
+        }
+        else{
+            double* p=key=="T" ? &e.T : key=="V" ? &e.V : key=="EU" ? &e.EU : key=="Ej" ? &e.Ej : key=="tol" ? &e.tol : nullptr;
+            const double v=val.toDouble(&ok);
+            if(p && ok)
+                *p=v;
+        }
+    }
+    m_emission=e;
+}
+
+
+QByteArray ksemawc::absModelKey(){
+    // What the absorption by layer depends on, apart from angle, polarization and kind of
+    // spectra, which are PlotAbsEL's own: the stack, the wavelengths and the n,k of the media
+    // the stack uses, as COSVNK gives them (file-nk, oscillators, EMA, forced values)
+    QCryptographicHash hash(QCryptographicHash::Sha1);
+    auto add=[&hash](double v){ hash.addData(reinterpret_cast<const char*>(&v),sizeof v); };
+    std::vector<int> media={CNK_IN_SF,CNK_OUT_SF};
+    add(par[52][2]);//symmetric coating on the rear face
+    for(const Layer& l : stack.layers){
+        for(const LayerParam* q : {&l.thickness,&l.nGrad,&l.nCurv,&l.kGrad,&l.kCurv,&l.roughness,
+                                   &l.slopeNGrad,&l.nonUniformity,&l.fEMA})
+            add(q->value);
+        add(l.type);
+        add(l.materialIndex);
+        add(l.materialEMA);
+        add(l.conformal);
+        media.push_back(l.materialIndex);
+    }
+    double VNK[N_CNK_HARD_MAX+1][3]={};//rows COSVNK leaves alone must not put noise in the key
+    for(int i=1;i<=NeV;i++){
+        add(ms.lambda[i-1]);
+        COSVNK(VNK,i);
+        for(int m : media){
+            add(VNK[m][1]);
+            add(VNK[m][2]);
+        }
+    }
+    return hash.result();
 }
 
 
@@ -7320,7 +8651,9 @@ void ksemawc::searchNK(){
     par[2][1]=rxy[17][1];
     par[2][2]=rxy[17][2];
 
-    int Ndat=0,iCol=0,Ndata=NeV*2;
+    // SOLVE writes one row for each band of k, at most 251 on the 501 values of k, for each of the 101
+    // values of n, without checking the size of the arrays
+    int Ndat=0,iCol=0,Ndata=101*251;
     double WL;
     std::vector <double> Xp(Ndata),Yp(Ndata),ErrXp(Ndata),ErrYp(Ndata);
     int iChoiceWL=ui->comboBox_searchNK -> currentIndex();
@@ -7371,10 +8704,42 @@ void ksemawc::RefTrackG(){
 }
 
 
+// The first step of FindRoot for k of an incoherent layer, given T: a tenth of the k that gives the measured
+// transmittance T by Beer-Lambert over the thickness d, -lambda/(4 pi d) ln T. With noise T can be 0 or
+// negative on an opaque sample, where the logarithm is not finite, or reach 1 and more on a transparent
+// one, where the step is 0 or negative. T is kept in [1e-6, 0.999].
+static double beerLambertStep(double T,double wl,double d){
+    if(!(T>=1.e-6))
+        T=1.e-6;
+    if(T>.999)
+        T=.999;
+    return -0.1*wl/4./3.14/d*log(T);
+}
+
+
+// The n and k that IbridOne and the exhaustive numerical search compute are those of material 1: without a
+// layer made of it they would go nowhere
+static bool material1InStack(const Stack& st){
+    for(int i=1;i<=st.nLayers();i++)
+        if(st.layers[i-1].materialIndex==1)
+            return true;
+    return false;
+}
+
+
 void ksemawc::NumericalSearch(){
     SaveSetting(-1);
     lastAction="NumSearch";
     iStop=false;
+    if(!material1InStack(stack)){
+        qDebug("-> ABORT the exhaustive numerical search because Material #1 is not assigned to any layer");
+        QMessageBox msgBox;
+        msgBox.setText("Exhaustive numerical search aborted because Material #1 is not assigned to any layer:"
+                       " please assign it to the layer whose n and k have to be computed!");
+        msgBox.setStandardButtons(QMessageBox::Ok);
+        msgBox.exec();
+        return;
+    }
     int NmisEnab=nint(par[22][2]);
     qDebug("Exhaustive numerical n-search in wl-n and wl-k spaces with N.meas=%d sampled on %d points",NmisEnab,NeV);
     ui->progressBar_ENS->setValue(0);
@@ -7426,6 +8791,7 @@ void ksemawc::NumericalSearch(){
     qDebug()<<"calN1K2NK3= "<<calN1K2NK3;
     double n,k,kMin=100,kMax=-100.;
     double FM,FMold,nMin,dFMold=0.;
+    double nOld=0.,kOld=0.;// n and k of the previous step, where a relative minimum is
     par[1][1]=rxy[16][1];//nMin
     par[1][2]=rxy[16][2];//nMax
     par[2][1]=rxy[17][1];//kMin
@@ -7440,26 +8806,21 @@ void ksemawc::NumericalSearch(){
     Sol.clear();//reset Sol
     Sol.reserve(2*NeV);
     double Dn=(par[1][2]-par[1][1])/100.;
+    // The step of FindRoot is 1/1000 of the range of k, also for an incoherent layer: its 1000 steps cover the
+    // range, while those of beerLambertStep are too short where the layer is opaque and R, not T, gives k
+    const double dt=0.001*std::abs(rxy[17][2]-rxy[17][1]);
+    const double tol=dt/1000.;
+    const bool incoherent=(nint(par[50+nint(par[53][2])][3])==1);
+    const double dlim=incoherent ? 1.e-10 : 1.e-6;//incoherent layer or thin film
+    // k alone: the wavelengths without a solution, as k has no upper limit [0] or no k gives the measured value [1]
+    int nNoSol[2]={0,0};
+    double lamNoSol[2][2]={{1.e30,-1.e30},{1.e30,-1.e30}};//the smallest and the largest of them
     k=par[2][1];
     for(int IL=IL1;IL<=IL2;IL++){
         ui->progressBar_ENS->setValue(static_cast<int>(static_cast<double>(IL-IL1)/static_cast<double>(IL2-IL1)*100.));
         ui->progressBar_ENS->update();
         par[24][2]=IL;
         double lam=ms.lambda[IL-1];
-        double Trasm=1.,dt,dlim,tol;
-        if(nint(par[50+nint(par[53][2])][3])==1){
-            if(DATO[1]>0) Trasm=ms.measures[0].value[IL-1];
-            if(DATO[2]>0) Trasm=ms.measures[1].value[IL-1];
-            double dinco=pmD[nint(par[53][2])][1];
-            if(iw==3) qDebug()<<"Trasm = "<<Trasm;
-            dt=-0.1*lam/4./3.14/dinco*log(Trasm);
-            dlim=1.e-10;
-        }
-        else{
-            dt=0.0001;//DELTA_k for thin film
-            dlim=1.e-6;
-        }
-        tol=dt/1000.;
 
         FMold=-1.;
         for(int i=0;i<101;i++){
@@ -7468,7 +8829,6 @@ void ksemawc::NumericalSearch(){
                 cnk[1].forceMode=3;//nk-uncknown will be set to forced values
                 cnk[1].nForced=n;
                 cnk[1].kForced=k;
-                double dt=0.001*std::abs(rxy[17][2]-rxy[17][1]);
                 FM=FindRoot([this](double k){ return FMER(k); },k,dt,dlim,tol);
                 k=cnk[1].kForced;
             }
@@ -7485,21 +8845,53 @@ void ksemawc::NumericalSearch(){
                 cnk[1].forceMode=2;//k-unknown will be set to forced value
                 COSVNK(VNK,IL);
                 n=VNK[1][1];
-                cnk[1].kForced=k;
-                double dt=0.001*std::abs(rxy[17][2]-rxy[17][1]);
-                FM=FindRoot([this](double k){ return FMER(k); },k,dt,dlim,tol);
+                // T of an incoherent layer gives by Beer-Lambert where to start and the step, at each wavelength.
+                // Otherwise the search starts from the last solution. It must not start from a k found where the
+                // sample is opaque: there FM does not depend on k, which goes up by 1000 steps
+                double kStart=k,dtk=dt;
+                const int iT=(DATO[1]==2) ? 1 : (DATO[2]==2) ? 2 : 0;
+                if(incoherent && iT>0){
+                    dtk=beerLambertStep(ms.measures[iT-1].value[IL-1],lam,pmD[nint(par[53][2])][1]);
+                    kStart=10.*dtk;
+                }
+                cnk[1].kForced=kStart;
+                FM=FindRoot([this](double k){ return FMER(k); },kStart,dtk,dlim,dtk/1000.);
+                const double kSol=cnk[1].kForced;
                 if(IL==iwl2print)
-                    qDebug("IL=%d FM=%f n=%f k_fin=%f",IL,FM,n,cnk[1].kConst);
-                k=cnk[1].kForced;
-                Sol.emplace_back(std::array<double, 6>{1., lam, n, k, n*0.001, 0.});
-                double Dk=k/100.;//error evaluation
-                do{
-                    k=k+Dk;
-                    FMold=FMER(k*1.01);
-                }while(FMold<1.);
-                int iSol=Sol.size();
-                iSol--;
-                Sol[iSol][5]=std::abs(k-Sol[iSol][3]);
+                    qDebug("IL=%d FM=%f n=%f k_fin=%g",IL,FM,n,kSol);
+                int noSol=1;
+                if(FM<=1.){
+                    // error: the change of k, towards larger |k|, that brings FM above 1. The step grows until
+                    // FM is above 1, then bisection. Up to DkMax FM can stay below: k has no upper limit
+                    const double DkMax=std::max(std::abs(rxy[17][2]-rxy[17][1]),100.*std::abs(kSol));
+                    const double sgn=(kSol<0.) ? -1. : 1.;
+                    double lo=0.,hi=std::max(std::abs(kSol)/100.,1.e-12);
+                    bool above=!(FMER(kSol+sgn*hi)<=1.);
+                    while(!above && hi<DkMax){
+                        lo=hi;
+                        hi=std::min(1.5*hi,DkMax);
+                        above=!(FMER(kSol+sgn*hi)<=1.);
+                    }
+                    if(above){
+                        for(int ib=0;ib<40;ib++){
+                            const double mid=(lo+hi)/2.;
+                            if(FMER(kSol+sgn*mid)<=1.)
+                                lo=mid;
+                            else
+                                hi=mid;
+                        }
+                        Sol.emplace_back(std::array<double, 6>{1., lam, n, kSol, n*0.001, hi});
+                        k=kSol;
+                        noSol=-1;
+                    }
+                    else
+                        noSol=0;
+                }
+                if(noSol>=0){
+                    nNoSol[noSol]++;
+                    lamNoSol[noSol][0]=std::min(lamNoSol[noSol][0],lam);
+                    lamNoSol[noSol][1]=std::max(lamNoSol[noSol][1],lam);
+                }
                 i=101;
                 //continue;
             }
@@ -7516,22 +8908,42 @@ void ksemawc::NumericalSearch(){
                 else if(i>0 && FMold<=1. && FM>1.){
                     Sol.emplace_back(std::array<double, 6>{1., lam, (nMin+n)/2., (kMin+kMax)/2., (n-nMin)/2., (kMax-kMin)/2.});
                 }
-                else if(irm==1&& dFMold<0. && (FM-FMold)>0. && FM>1. && FMold>1.){//found a minimum
-                    Sol.emplace_back(std::array<double, 6>{1., lam, n, k, n*0.0001, k*0.0001});
+                else if(irm==1&& dFMold<0. && (FM-FMold)>0. && FM>1. && FMold>1.){//found a minimum, at the previous step
+                    Sol.emplace_back(std::array<double, 6>{1., lam, nOld, kOld, nOld*0.0001, kOld*0.0001});
                 }
             }
             dFMold=FM-FMold;
             FMold=FM;
+            nOld=n;
+            kOld=k;
             QCoreApplication::processEvents();
-            if(iStop){
+            if(iStop){//end as at the end of the spectrum: show what was found, material 1 no longer forced
                 qInfo()<<"The exhaustive computing was stopped as requested by the user!";
-                return;
+                break;
             }
         }//end for n
+        // a band that reaches n_max: no point after it brings FM above 1, so it ends on its last point,
+        // n_max, instead of the first point outside; at least a quarter of a step wide, as in SOLVE
+        if(calN1K2NK3!=2 && !iStop && FMold<=1.)
+            Sol.emplace_back(std::array<double, 6>{1., lam, (nMin+n)/2., (kMin+kMax)/2., std::max((n-nMin)/2.,Dn/4.), (kMax-kMin)/2.});
+        if(iStop)
+            break;
     }//end for wl
     int iSol=Sol.size();
     qDebug()<<"\nFound "<<iSol<<" nk-solutions";
-    if(iSol==0){
+    if(nNoSol[0]+nNoSol[1]>0 && !iStop){
+        const char* reason[2]={"where k has no upper limit within the range of the k plot, as for T of an opaque sample",
+                               "where no k was found that gives the measured value within its error: the range of the k plot may be too narrow"};
+        QString text=QString("k has not been found at %1 of %2 wavelengths:").arg(nNoSol[0]+nNoSol[1]).arg(NeV);
+        for(int j=0;j<2;j++)
+            if(nNoSol[j]>0)
+                text+=QString("\n- %1 between %2 and %3 nm, %4").arg(nNoSol[j]).arg(lamNoSol[j][0]).arg(lamNoSol[j][1]).arg(reason[j]);
+        QMessageBox msgBox;
+        msgBox.setText(text);
+        msgBox.setStandardButtons(QMessageBox::Ok);
+        msgBox.exec();
+    }
+    else if(iSol==0 && !iStop){
         QMessageBox msgBox;
         msgBox.setText("No solution has been found!\nPlease change the n-range of the search");
         msgBox.setStandardButtons(QMessageBox::Ok);
@@ -7698,7 +9110,7 @@ void ksemawc::IbridFit(){
     npp=ui->sB_PAR_34_5 -> value();
     for(int j=1;j<=npp;j++){
         state=idToCheckBox["chBeParFit_"+QString::number(j)]-> checkState();
-        if(ppm[j]<71 && state==Qt::Checked)
+        if(ppm[j]<897 && state==Qt::Checked)//not an oscillator parameter (uniform ip encoding v5.2): FSQ does not see it
             idToCheckBox["chBeParFit_"+QString::number(j)] -> setCheckState ( Qt::Unchecked );
     }
     PanFitEnable();
@@ -7734,10 +9146,12 @@ void ksemawc::setStop(){
 
 
 void ksemawc::IbridKernel(QString rc){
+    iStop=false;//once: IbridOne with errors runs 2^N+1 fits, and Stop must end them all
     PanFitEnable();
     // data number
     qDebug()<<"-> IbridKernel with rc="<<rc;
     iDelCon=(ui->checkBox_deltaConnect->checkState()==Qt::Checked)?1:0;//refresh global from GUI (was stale from last Read/SaveSetting), cf. CalcMis
+    chooseDelta(deltaChoice[ui->cB_deltaPeriod->currentIndex()]);
     ui->lineEdit_chi2Best->setStyleSheet("background-color: white;");
     int mwl=NeV;//SF and ELI
     int mwla=NeV;//enabled wavelengths
@@ -7762,14 +9176,12 @@ void ksemawc::IbridKernel(QString rc){
     std::vector <double> wwl(mwl),kk(mwl),nn(mwl),e1(mwl),e2(mwl),tn(mwl),tp(mwl),rn(mwl),rp(mwl),r1(mwl),ErrXp(mwl),ErrYp(mwl),
             ncent(mwl),ndev(mwl),kcent(mwl),kdev(mwl),psi(mwl),delta(mwl),ps(std::max(NeV,997));
     double chi2ini=1.E+09;
-    par[38][1]=1.e+20;
-    par[38][2]=0.;
+    // par[38][1..4] are not for the ranges of the solutions and of the wavelengths, as they were here and in
+    // SPADA: they hold the agreement of Rn shown in the Simulation tab, saved in the project
     for(int i=0;i<md;i++){
         if(nint(Sol[i][0])>0){
             if(Sol[i][1]>=par[4][1] && Sol[i][1]<=par[4][2]){
                 mda=mda+1;
-                par[38][1]=min(par[38][1],Sol[i][1]);
-                par[38][2]=max(par[38][2],Sol[i][1]);
             }
             else
                 Sol[i][0]=0.;
@@ -7783,12 +9195,6 @@ void ksemawc::IbridKernel(QString rc){
         }
     }
     qDebug("WLmin=%f WLmax=%f mwl=%d md=%d mda=%d",par[4][1],par[4][2],mwl,md,mda);
-    par[38][3]=1.e+20;
-    par[38][4]=0.;
-    for(int i=1;i<=NeV;i++){
-            par[38][3]=min(par[38][3],ms.lambda[i-1]);
-            par[38][4]=max(par[38][4],ms.lambda[i-1]);
-    }
     //initialization par for fit
     int n=ui->sB_PAR_35_5 -> value();//nint(par[35][5]);
     std::vector <double> p(n);
@@ -7812,12 +9218,72 @@ void ksemawc::IbridKernel(QString rc){
         if(DATO[i]==2)
             nmisure++;
     }
+    for(int i=8;i<=14;i=i+2){//Psi_1..4: perturbed with their error below, as the SF measurements
+        if(DATO[i]==2)
+            nmisure++;
+    }
     int jie=0;
     int jiemax=pow(2,nmisure);
     int ieon=0;//error computing is OFF
+    // the fit panel shows the parameters as the fit leaves them: what the panel holds goes back into pm at
+    // the next SaveSetting(3), so values not shown here would be lost
+    auto refreshPanFit=[this](){
+        Qt::CheckState state;
+        for(int i=1;i<=npp;i++){
+            state=idToCheckBox["chBeParFit_"+QString::number(i)]-> checkState();
+            int ip=nint(ppm[i]);
+            //check value (uniform ip encoding v5.2)
+            clampPmValue(ip);
+            idToLineEdit["DPparFitV_"+QString::number(i)] -> setText(QString::number(pmAt(ip)[1]));
+            if( state == Qt::Checked ){
+                idToLineEdit["DPparFitErr_"+QString::number(i)] -> setText(fitStatText(pmAt(ip)[4]));
+                idToLineEdit["DPparFitGC_"+QString::number(i)] -> setText(fitStatText(pmAt(ip)[5]));
+            }
+            else{
+                idToLineEdit["DPparFitErr_"+QString::number(i)] -> setText(QString::number(0));
+                idToLineEdit["DPparFitGC_"+QString::number(i)] -> setText(QString::number(0));
+            }
+        }
+    };
+    // IbridOne with errors: its central fit (jie=0), then the perturbed ones. At the end, or at Stop, the
+    // values of the central fit, already in pm, go to the stack, to the panel and to the two chi2
+    double chi2iniCent=par[27][1],chi2finCent=par[55][2];
+    auto showCentralFit=[&](){
+        refreshPanFit();//before the stack: it limits the values in pm
+        pmValuesToStack(stack);
+        par[27][1]=chi2iniCent;
+        par[55][2]=chi2finCent;
+        ui->DP_PAR_27_1->setText(QString::number(chi2iniCent));
+        ui->DP_PAR_55_2->setText(QString::number(chi2finCent));
+    };
     QString r="?";
     while(r!="X"){
         // control loop of IbridOne with error
+        if(ieon==1 && iStop){//Stop: the measured values and the central fit back, without errors
+            for(int ii=1;ii<=NeV;ii++){
+                for(int i=1;i<=5;i++)
+                    ms.measures[i-1].value[ii-1]=miss[i][ii];
+                for(int i=1;i<=8;i++)
+                    ms.measures[i+5].value[ii-1]=elis[i][ii];
+            }
+            for(int i=1;i<=n;i++){
+                int ip=nint(pmAt(i)[3]);
+                p[i-1]=pst[i-1][1];
+                pmAt(ip)[1]=p[i-1];
+                pmAt(ip)[4]=std::nan("");
+            }
+            showCentralFit();//the stack and the chi2 are of the fit that was stopped
+            for(int i=0;i<NeV;i++){
+                nkSol.n[i]=ncent[i];
+                nkSol.k[i]=kcent[i];
+            }
+            QMessageBox msgBox;
+            msgBox.setText("IbridOne with errors stopped by the user: the parameters are those of the central fit,"
+                           " and their errors have not been computed!");
+            msgBox.setStandardButtons(QMessageBox::Ok);
+            msgBox.exec();
+            break;
+        }
         if(ieon==1){
             jie=jie+1;
             if(jie>jiemax){//stop
@@ -7863,6 +9329,7 @@ void ksemawc::IbridKernel(QString rc){
                 }
                 rc="X";
                 ieon=0;
+                showCentralFit();//the stack and the chi2 are of the last perturbed fit
                 SaveFnk();
             }
         }
@@ -7888,6 +9355,16 @@ void ksemawc::IbridKernel(QString rc){
         }
 
         if(r=="i" && ieon==1 && jie>0){
+            // every perturbed fit starts from the central one, its parameters and k at each wavelength,
+            // where FindRoot starts: from the fit before it, the result would depend on the order of the
+            // combinations, and a fit that ends badly would carry over to the next ones
+            for(int i=0;i<n;i++){
+                p[i]=pst[i][1];
+                pmAt(nint(pmAt(i+1)[3]))[1]=p[i];
+            }
+            pmValuesToStack(stack);
+            for(int i=0;i<NeV;i++)
+                nkSol.k[i]=kcent[i];
             // measurement perturbation with the error
             int imisura=1;
             qDebug("..... IbridOne with error computing: step %d of %d",jie,jiemax);
@@ -7897,25 +9374,44 @@ void ksemawc::IbridKernel(QString rc){
                     qDebug("  measure= %d (-1)^%d= %d",i,iespo,static_cast<int>(pow(-1,iespo)));
                     for(int ii=1;ii<=NeV;ii++)
                         ms.measures[i-1].value[ii-1]=miss[i][ii]+ms.measures[i-1].error[ii-1]*pow(-1.,iespo);
-                    imisura++;
+                    imisura=imisura*2;//sign of measure j = bit j of jie+1: the jiemax combinations are all distinct
                 }
             }
-            for(int i=8;i<=14;i=i+2){
+            for(int i=8;i<=14;i=i+2){//Psi_1..4: DATO[i] is measures[i-1], stored in elis[i-6]
                 if(DATO[i]==2){
                     int iespo=static_cast<int>((jie+1)/imisura);
                     qDebug("  measure= %d (-1)^%d= %d",i,iespo,static_cast<int>(pow(-1,iespo)));
                     for(int ii=1;ii<=NeV;ii++)
-                        ms.measures[i-7+5].value[ii-1]=elis[i-1][ii]+ms.measures[i-7+5].error[ii-1]*pow(-1.,iespo);
-                    imisura++;
+                        ms.measures[i-1].value[ii-1]=elis[i-6][ii]+ms.measures[i-1].error[ii-1]*pow(-1.,iespo);
+                    imisura=imisura*2;
                 }
             }
         }
 
         if(r=="f" || r=="fsem" || r=="i"){
             // launch fit or ibridOne
-            iStop=false;
             if(r=="i"){//set IbridOne computing
                 ibridok=0;
+                if(!material1InStack(stack)){
+                    qDebug("-> ABORT IbridOne because Material #1 is not assigned to any layer");
+                    r=" ";//abort
+                    QMessageBox msgBox;
+                    msgBox.setText("IbridOne aborted because Material #1 is not assigned to any layer:"
+                                   " please assign it to the layer whose n and k IbridOne has to compute!");
+                    msgBox.setStandardButtons(QMessageBox::Ok);
+                    msgBox.exec();
+                    return;
+                }
+                if(DATO[1]==2 && DATO[2]==2){//k comes from one transmittance: the other one would be perturbed for nothing
+                    qDebug("-> ABORT IbridOne because both Tnorm and Tpol are selected for the fit");
+                    r=" ";//abort
+                    QMessageBox msgBox;
+                    msgBox.setText("IbridOne aborted because both Tnorm and Tpol are selected for the fit:"
+                                   " k is computed from one transmittance only, please select just one of them!");
+                    msgBox.setStandardButtons(QMessageBox::Ok);
+                    msgBox.exec();
+                    return;
+                }
                 if(DATO[1]==2){
                     qDebug("-> launch IbridOne: compute k from Tn");
                     ibridok=1;
@@ -7963,10 +9459,10 @@ void ksemawc::IbridKernel(QString rc){
                     ibridok++;
                 }
                 if(ibridok<2){
-                    qDebug("IbridOne aborted because needs T&R or T&DELTA-PSI!");
+                    qDebug("IbridOne aborted because needs T&R or T&PSI!");
                     r=" ";//abort
                     QMessageBox msgBox;
-                    msgBox.setText("IbridOne aborted because needs T&R or T&DELTA-PSI!");
+                    msgBox.setText("IbridOne aborted because needs T&R or T&PSI!");
                     msgBox.setStandardButtons(QMessageBox::Ok);
                     msgBox.exec();
                     return;
@@ -7985,18 +9481,20 @@ void ksemawc::IbridKernel(QString rc){
                 for(int ipf=npfit;ipf>=1;ipf--){
                     int ipm=nint(pmAt(ipf)[3]);
                     qDebug("ipf = %d ipm = %d",ipf,ipm);
-                    if(ipm<100){
+                    if(ipm<897){//not an oscillator parameter (uniform ip encoding v5.2): FSQ does not see it
                         pmAt(ipm)[2]=.0;
-                        for(int iii=ipf;iii<=n;iii++){
+                        // the list of the fit is column [3] of the rows 1 to n; columns [4] and [5] of
+                        // those rows are error and correlation of their own parameters (the thicknesses
+                        // of the layers), and stay where they are
+                        for(int iii=ipf;iii<=n;iii++)
                             pmAt(iii)[3]=pmAt(iii+1)[3];// move 1 step down
-                            pmAt(iii)[4]=pmAt(iii+1)[4];
-                            pmAt(iii)[5]=pmAt(iii+1)[5];
-                        }
                         n=n-1;
                         qDebug("n = %d",n);
                     }
                     par[35][5]=n;
                 }
+                for(int i=1;i<=n;i++)//the starting values follow the list without the parameters dropped
+                    p[i-1]=pmAt(nint(pmAt(i)[3]))[1];
                 QString fitwhat;
                 if(nint(par[32][5])==0)
                     fitwhat="n";
@@ -8045,6 +9543,14 @@ void ksemawc::IbridKernel(QString rc){
                 msgBox.exec();
                 return;
             }
+            if(m<n){//lmdif and lmdif1 would return Info=0 without a single evaluation
+                QMessageBox msgBox;
+                msgBox.setText("ATTENTION: "+QString::number(n)+" parameters for best-fit but only "+QString::number(m)
+                               +" data: please enable fewer parameters or more data!!!");
+                msgBox.setStandardButtons(QMessageBox::Ok);
+                msgBox.exec();
+                return;
+            }
             iRecChi2=1;//save chi2 values at the end of called functions
             if(r=="f" && n>0){
                 Info=lmdif1(FSQ, this,m,n,p.data(),fvec.data(),tol,iwa.data(),wa.data(),lwa);
@@ -8053,41 +9559,59 @@ void ksemawc::IbridKernel(QString rc){
                 Info=lmdif1(FSEM, this,m,n,p.data(),fvec.data(), tol, iwa.data(), wa.data(), lwa);
             }
             else if(r=="i"){
-                Info=lmdif1(FRCK, this,m,n,p.data(), fvec.data(), tol, iwa.data(), wa.data(), lwa);
+                // lmdif with the settings of lmdif1 but epsfcn, as decided with M. Montecchi. With
+                // epsfcn=0 the step of the numerical derivative is 1.5e-8 relative (3e-6 nm on 200
+                // nm): FindRoot keeps the previous k while |Tcalc-Texp|<=dlim, so lmdif1 saw the
+                // derivative at fixed k and IbridOne could stop far from the minimum. epsfcn=100*tol
+                // gives a relative step of 1.2e-3, the one used below for the covariance matrix.
+                // The work arrays are split in wa as lmdif1 does.
+                int nfev=0;
+                Info=lmdif(FRCK, this,m,n,p.data(), fvec.data(), tol, tol, 0., (n+1)*200, 100.*tol,
+                           wa.data(), 1, 100., 0, &nfev, &wa[m+5*n], m, iwa.data(),
+                           &wa[n], &wa[2*n], &wa[3*n], &wa[4*n], &wa[5*n]);
+                if(Info==8)
+                    Info=4;//as lmdif1
             }
             iRecChi2=0;
 
-            //analysis chi2
+            //analysis chi2: the best row of the log. A line without chi2 and the n parameters is
+            // skipped; with no valid line (log not written) p stays the one lmdif returned
             QFile fchi2b(filechi2);
             if(fchi2b.open(QIODevice::ReadOnly | QIODevice::Text)){
                 QTextStream inp(&fchi2b);
-                QString linea,st1;
+                QString linea;
                 int iLine=0;
                 double chi2;
-                do{
+                while(!inp.atEnd()){
                     linea=inp.readLine();
                     QStringList list;
                     list = linea.split("\t");
-                    st1=list.at(0).toLocal8Bit().constData();
-                    chi2=st1.toDouble();
+                    if(list.size()<n+1)
+                        continue;
+                    bool okChi2;
+                    chi2=list.at(0).toDouble(&okChi2);
+                    if(!okChi2)
+                        continue;
                     if(iLine==0){
                         chi2ini=chi2;
                         chi2fin=chi2ini;
                     }
                     if(iLine==0 || chi2<chi2fin){
                         chi2fin=chi2;
-                        for(int i=0;i<n;i++){
-                            st1=list.at(1+i).toLocal8Bit().constData();
-                            p[i]=st1.toDouble();
-                        }
+                        for(int i=0;i<n;i++)
+                            p[i]=list.at(1+i).toDouble();
                     }
                     iLine++;
-                }while(!inp.atEnd());
+                }
                 fchi2b.close();
-                par[27][1]=chi2ini;
-                par[55][2]=chi2fin;
-                ui->DP_PAR_27_1->setText(QString::number(chi2ini));
-                ui->DP_PAR_55_2->setText(QString::number(chi2fin));
+                if(iLine>0){
+                    par[27][1]=chi2ini;
+                    par[55][2]=chi2fin;
+                    ui->DP_PAR_27_1->setText(QString::number(chi2ini));
+                    ui->DP_PAR_55_2->setText(QString::number(chi2fin));
+                }
+                else
+                    qDebug("no chi2 in %s: the parameters are those returned by lmdif",filechi2.toStdString().c_str());
             }
 
             // set BF parameters
@@ -8097,16 +9621,9 @@ void ksemawc::IbridKernel(QString rc){
                 int ip=nint(pmAt(i)[3]);
                 pmAt(ip)[1]=p[i-1];
                 //check value
-                if((ip>=1 && ip<=99) || (ip>=496 && ip<=594) || (ip>=897 && ip<=996))//D, Rg, oscillators
-                    if(pmAt(ip)[1]<.0)
-                        pmAt(ip)[1]=0.;
-                if(ip>=694 && ip<=891){//Nu (694-792) + EMA fractions (793-891)
-                    if(pmAt(ip)[1]<.0)
-                        pmAt(ip)[1]=0.;
-                    if(pmAt(ip)[1]>1.)
-                        pmAt(ip)[1]=1.;
-                }
-                pmAt(ip)[4]=.0;
+                clampPmValue(ip);
+                pmAt(ip)[4]=std::nan("");//error and correlation n.d. until the covariance gives them
+                pmAt(ip)[5]=std::nan("");
                 qDebug("\tp[%d]=pm[%d][1]=%.9g",i-1,ip,p[i-1]);
             }
             if(ifit==1){//write Info fit
@@ -8136,10 +9653,25 @@ void ksemawc::IbridKernel(QString rc){
                 ifit=0;
             }
 
-            if(m>0 && ieon==0){
+            // after a Stop FSQ, FSEM and FRCK return at once, so the Jacobian would stay null
+            const bool fitStopped=iStop;
+            QString covMsg;// the parameters whose error and correlation are not defined
+            if(m>0 && ieon==0 && !fitStopped){
                 //computing jabobiana fjac
                 for(int i=1;i<=996;i++)//save actual status
                     ps[i]=pmAt(i)[1];
+                // differentiate at the point shown, the best row of the log limited by clampPmValue,
+                // with its own residuals: fdjac2 takes fvec as f(p), and the fvec left by lmdif belongs
+                // to its last point, while the best row of the log can be one of the points it
+                // evaluated for its derivatives (with IbridOne, at the same step as fdjac2)
+                for(int i=1;i<=n;i++)
+                    p[i-1]=pmAt(nint(pmAt(i)[3]))[1];
+                if(r=="f")
+                    FSQ(this,m,n,p.data(),fvec.data(),1);
+                else if(r=="fsem")
+                    FSEM(this,m,n,p.data(),fvec.data(),1);
+                else if(r=="i")
+                    FRCK(this,m,n,p.data(),fvec.data(),1);
                 //int iflag=2;
                 double epsfcn=100.*tol;//0.;
                 qDebug("epsfcn=%e",epsfcn);
@@ -8175,52 +9707,56 @@ void ksemawc::IbridKernel(QString rc){
                     cov_ptr[i]  = cov[i].data();
                 }
                 bool berr=MATINV(n,n,cinv_ptr.data(),cov_ptr.data());
+                auto fitLabel=[this](int ip){// the name of the parameter in the fit panel
+                    for(int j=1;j<=npp;j++)
+                        if(nint(ppm[j])==ip)
+                            return idToComboBox["cBParFit_"+QString::number(j)]->currentText();
+                    return QString("pm %1").arg(ip);
+                };
+                QStringList undetermined;
                 if(berr){
                     qDebug("done!");
-                    //computing errors at 99% of confidency
+                    //errors at 99% of confidence, sqrt(6.635 C_ii), however large: a large error says that the
+                    //fit does not determine the parameter. Not defined where C_ii is not positive
                     for(int i=1;i<=n;i++){
-                        if(cov[i-1][i-1]<1.e3){
-                            pmAt(nint(pmAt(i)[3]))[4]=sqrt(std::abs(6.635*cov[i-1][i-1]));
-                        }
+                        const double c=cov[i-1][i-1];
+                        if(std::isfinite(c) && c>0.)
+                            pmAt(nint(pmAt(i)[3]))[4]=sqrt(6.635*c);
+                        else
+                            undetermined<<fitLabel(nint(pmAt(i)[3]));
                     }
                     fflush(stdout);
 
-                    //computing global correlation
-                    if(n>1){
-                        for(int i=1;i<=n;i++){
-                            if(1.-1./(cov[i-1][i-1]*cinv[i-1][i-1])>0.)
-                                pmAt(nint(pmAt(i)[3]))[5]=sqrt(1.-1./(cov[i-1][i-1]*cinv[i-1][i-1]));
-                            else
-                                pmAt(nint(pmAt(i)[3]))[5]=1.;
-                            if(pmAt(nint(pmAt(i)[3]))[5]>1.)
-                                pmAt(nint(pmAt(i)[3]))[5]=1.;
-                        }
+                    //global correlation, rho^2 = 1-1/(C_ii Cinv_ii): the product is at least 1 for a positive
+                    //definite matrix, and 1 for a parameter not correlated with the others, as always with
+                    //n=1, where rounding can take rho^2 a little below 0
+                    for(int i=1;i<=n;i++){
+                        const double c=cov[i-1][i-1],ci=cinv[i-1][i-1];
+                        if(std::isfinite(c*ci) && c>0. && ci>0.)
+                            pmAt(nint(pmAt(i)[3]))[5]=sqrt(std::min(std::max(1.-1./(c*ci),0.),1.));
                     }
+                    if(!undetermined.isEmpty())
+                        covMsg="The errors and correlations of "+undetermined.join(", ")+" are not defined (n.d.):"
+                               " their variance in the covariance matrix is not positive, the fit does not determine them.";
                 }
-                //refresh PanFit
-                Qt::CheckState state;
-                for(int i=1;i<=npp;i++){
-                    state=idToCheckBox["chBeParFit_"+QString::number(i)]-> checkState();
-                    int ip=nint(ppm[i]);
-                    //check value (uniform ip encoding v5.2)
-                    if((ip>=1 && ip<=99) || (ip>=496 && ip<=594) || (ip>=897 && ip<=996))//D, Rg, oscillators
-                        if(pmAt(ip)[1]<.0)
-                            pmAt(ip)[1]=0.;
-                    if(ip>=694 && ip<=891){//Nu (694-792) + EMA fractions (793-891)
-                        if(pmAt(ip)[1]<.0)
-                            pmAt(ip)[1]=0.;
-                        if(pmAt(ip)[1]>1.)
-                            pmAt(ip)[1]=1.;
-                    }
-                    idToLineEdit["DPparFitV_"+QString::number(i)] -> setText(QString::number(pmAt(ip)[1]));
-                    if( state == Qt::Checked ){
-                        idToLineEdit["DPparFitErr_"+QString::number(i)] -> setText(QString::number(pmAt(ip)[4]));
-                        idToLineEdit["DPparFitGC_"+QString::number(i)] -> setText(QString::number(pmAt(ip)[5]));
-                    }
-                    else{
-                        idToLineEdit["DPparFitErr_"+QString::number(i)] -> setText(QString::number(0));
-                        idToLineEdit["DPparFitGC_"+QString::number(i)] -> setText(QString::number(0));
-                    }
+                else{// ludcmp finds a null row of J^T J: a parameter the data of the fit do not depend on
+                    for(int i=1;i<=n;i++)
+                        if(!(cinv[i-1][i-1]>0.))
+                            undetermined<<fitLabel(nint(pmAt(i)[3]));
+                    covMsg=(undetermined.isEmpty() ? QString("The covariance matrix") :
+                            "The data of the fit do not depend on "+undetermined.join(", ")+": the covariance matrix")
+                           +" cannot be computed, and no error or correlation is defined (n.d.).";
+                }
+                if(!covMsg.isEmpty())
+                    qDebug()<<covMsg;
+            }
+            if(m>0 && ieon==0){
+                refreshPanFit();
+                if(fitStopped || !covMsg.isEmpty()){// errors and correlations left n.d. with the best-fit values
+                    QMessageBox msgBox;
+                    msgBox.setText(fitStopped ? "Fit stopped by the user: errors and correlations have not been computed!" : covMsg);
+                    msgBox.setStandardButtons(QMessageBox::Ok);
+                    msgBox.exec();
                 }
             }
         }
@@ -8251,10 +9787,10 @@ void ksemawc::IbridKernel(QString rc){
                     nkSol.n[i-1]=VNK[1][1];
                     double Trasm=1.,dt,dlim,tol;
                     if(nint(par[50+nint(par[53][2])][3])==1){
-                        if(DATO[1]>0) Trasm=ms.measures[0].value[i-1];
-                        if(DATO[2]>0) Trasm=ms.measures[1].value[i-1];
+                        if(DATO[1]==2) Trasm=ms.measures[0].value[i-1];//the transmittance of DELTAT
+                        else if(DATO[2]==2) Trasm=ms.measures[1].value[i-1];
                         double dinco=pmD[nint(par[53][2])][1];
-                        dt=-0.1*wl/4./3.14/dinco*log(Trasm);
+                        dt=beerLambertStep(Trasm,wl,dinco);
                         dlim=1.e-10;
                         if(iw>0)
                             qDebug("Trasm = %f dt=%f",Trasm,dt);
@@ -8324,8 +9860,8 @@ void ksemawc::IbridKernel(QString rc){
                     if(DATO[7+2*ieli]==2 ||DATO[8+2*ieli]==2){
                         te=pmTe[1+ieli][1]*deg2rad;;//par[14+ieli][1]*deg2rad;
                         iShemispherical=false;
-                        ASSEMBLER(i,1,te,vot);
-                        del=vot[5][2];//Delta
+                        ASSEMBLER(i,3+ieli,te,vot);
+                        del=deltaAsMeasured(vot[5][2]);//Delta
                         if(iDelCon==1){
                             if(i==1){
                                 delOld[ieli]=del;
@@ -8359,6 +9895,8 @@ void ksemawc::IbridKernel(QString rc){
                         pst[i][1]=p[i];
                         pst[i][2]=0.;
                     }
+                    chi2iniCent=par[27][1];
+                    chi2finCent=par[55][2];
                 }
                 else{
                     qDebug("***computing ndev & kdev****");
@@ -8498,8 +10036,10 @@ void ksemawc::SPADA(){
     // Fase 1 — resize strutture nuove
     ms.resize(NeV);
     nkMaterials.resize(N_CNK_USER_MAX);
-    for(auto& nk : nkMaterials)
+    for(auto& nk : nkMaterials){
+        nk.filename.clear();// set again below for the files loaded: see NkData::isLoaded
         nk.resize(NeV);
+    }
     nkSol.resize(NeV);
 
     // Tipo misura — popolato qui una volta sola
@@ -8516,7 +10056,7 @@ void ksemawc::SPADA(){
 
     int N,MR,Ndati,ilinrim,NANG;
     double instr[21],Xtmp,Ytmp,wmin,wmax,dmin,dmax,Div,rstep,DLAM;
-    std::vector<double> X,Y,Z;
+    std::vector<double> X,Y,Z,E;//E: errors of Apds, when its file gives them
     X.reserve(1000);  // initial dimension to avoid frequent re-allocation
     Y.reserve(1000);
     Z.reserve(1000);
@@ -8648,6 +10188,7 @@ void ksemawc::SPADA(){
             nkMaterials[I-1].resize(NeV);
             CONVER(X.data(),Y.data(),Ndati,N,STEP,7+I,1);
             CONVER(X.data(),Z.data(),Ndati,N,STEP,7+I,2);
+            nkMaterials[I-1].filename=fnam;
             X.clear();
             Y.clear();
             Z.clear();
@@ -8773,20 +10314,32 @@ void ksemawc::SPADA(){
                     }
                     else if(line2.contains("#####SCALEDA")){
                         qDebug("\ttype: #####SCALEDA");
-                        for(int j=1;j<=Ndati;j++){
-                            stream >> Xtmp >> Ytmp;
-                            X.push_back(Xtmp);
-                            Y.push_back(Ytmp);
+                        if(i==6){//Apds: the error may follow the value
+                            readScaledLines(stream,Ndati,X,Y,E);
+                            if(STEP==-1) N=Ndati;//the lines may be fewer than announced
+                        }
+                        else{
+                            for(int j=1;j<=Ndati;j++){
+                                stream >> Xtmp >> Ytmp;
+                                X.push_back(Xtmp);
+                                Y.push_back(Ytmp);
+                            }
                         }
                         Div=1.;
                     }
                     else if(line2.contains("#####SCALED%")){
                         qDebug("\ttype: #####SCALED%%");
-                        for(int j=1;j<=Ndati;j++){
-                            stream >> Xtmp >> Ytmp;
-                            X.push_back(Xtmp);
-                            Y.push_back(Ytmp);
-                            //cout<< j<<"\t"<<X[j]<<"\t"<<Y[j]<<"\n";
+                        if(i==6){//Apds: the error may follow the value
+                            readScaledLines(stream,Ndati,X,Y,E);
+                            if(STEP==-1) N=Ndati;//the lines may be fewer than announced
+                        }
+                        else{
+                            for(int j=1;j<=Ndati;j++){
+                                stream >> Xtmp >> Ytmp;
+                                X.push_back(Xtmp);
+                                Y.push_back(Ytmp);
+                                //cout<< j<<"\t"<<X[j]<<"\t"<<Y[j]<<"\n";
+                            }
                         }
                         Div=100.;
                     }
@@ -9015,18 +10568,23 @@ void ksemawc::SPADA(){
                     if(IUVIR==2) X[L]=1./X[L]*1.E7;//cm^-1 -> nm
                     Y[L]=Y[L]/Div;
                 }
+                for(double& e : E)
+                    e=e/Div;
                 if(i==0){//reference mirror
                     CONVER(X.data(),Y.data(),Ndati,N,STEP,6,IUVIR);
                     rxy[6][3]=1.e+36;
                     rxy[6][4]=-1.e+36;
                 }
                 else{
-                    CONVER(X.data(),Y.data(),Ndati,N,STEP,i,IUVIR);
+                    CONVER(X.data(),Y.data(),Ndati,N,STEP,i,IUVIR);//Apds: error 1% (pdsError)...
+                    if(i==6 && !E.empty())
+                        CONVER(X.data(),E.data(),Ndati,N,STEP,N_CONV_PDS_ERR,IUVIR);//...unless its file has it
                     idToLineEdit["DP_RXY_"+QString::number(i)+"_"+QString::number(3)]-> setText(QString::number(rxy[i][3]));
                     idToLineEdit["DP_RXY_"+QString::number(i)+"_"+QString::number(4)]-> setText(QString::number(rxy[i][4]));
                 }
                 X.clear();
                 Y.clear();
+                E.clear();
             }
         }
     }
@@ -9152,7 +10710,7 @@ void ksemawc::SPADA(){
                                 if(I==1)
                                     yOld=DE;
                                 //qDebug("eV=%f DE=%f DE-yOld=%f (DE-yOld)/Dperiod=%f nint((DE-yOld)/Dperiod)=%d DEfinal=%f",1240./LAM,DE,yOld,(DE-yOld)/Dperiod,nint((DE-yOld)/Dperiod),DE-Dperiod*nint((DE-yOld)/Dperiod));
-                                if(std::abs((DE-yOld)/Dperiod)>1.5)
+                                if(std::abs(DE-yOld)>270.)//a turn, not a jump of the film
                                     DE=DE-Dperiod*nint((DE-yOld)/Dperiod);
                                 yOld=DE;
                             }
@@ -9193,10 +10751,44 @@ void ksemawc::SPADA(){
         }
         setRangeEli();
     }
-    par[38][3]=par[4][1];
-    par[38][4]=par[4][2];
     //par[21][1]=NeV;
     par[28][2]=NeV;
+}
+
+
+// Value at x0 of the least squares parabola through the points (xs, ys). It is computed in
+// u=(x-x0)/s, s being the largest |x-x0|, so that the normal equations stay well conditioned
+// (in x itself the columns x^2, x, 1 are nearly parallel when the points span a few nm at
+// thousands of nm), and the value at x0 is the constant term. With 3 points it is the parabola
+// through them; with fewer than 3 distinct abscissae it is the line, with one the mean.
+static double parabolaAt(const std::vector<double>& xs, const std::vector<double>& ys, double x0){
+    const int np=static_cast<int>(xs.size());
+    double s=0.,mean=0.;
+    for(int j=0;j<np;j++){
+        s=std::max(s,std::abs(xs[j]-x0));
+        mean=mean+ys[j]/np;
+    }
+    if(s==0.)
+        return mean;
+    double S[5]={0.,0.,0.,0.,0.},T[3]={0.,0.,0.};//S[k]=sum u^k, T[k]=sum y*u^k
+    for(int j=0;j<np;j++){
+        const double u=(xs[j]-x0)/s;
+        double uk=1.;
+        for(int k=0;k<5;k++){
+            S[k]=S[k]+uk;
+            if(k<3)
+                T[k]=T[k]+ys[j]*uk;
+            uk=uk*u;
+        }
+    }
+    // (S0 S1 S2; S1 S2 S3; S2 S3 S4)(c0 c1 c2) = (T0 T1 T2), c0 by Cramer
+    const double det=S[0]*(S[2]*S[4]-S[3]*S[3])-S[1]*(S[1]*S[4]-S[3]*S[2])+S[2]*(S[1]*S[3]-S[2]*S[2]);
+    if(std::abs(det)>1.e-12*S[0]*S[0]*S[0])
+        return (T[0]*(S[2]*S[4]-S[3]*S[3])-S[1]*(T[1]*S[4]-S[3]*T[2])+S[2]*(T[1]*S[3]-S[2]*T[2]))/det;
+    const double det2=S[0]*S[2]-S[1]*S[1];//fewer than 3 distinct abscissae: the line
+    if(std::abs(det2)>1.e-12*S[0]*S[0])
+        return (T[0]*S[2]-S[1]*T[1])/det2;
+    return mean;
 }
 
 
@@ -9270,15 +10862,18 @@ void ksemawc::CONVER(double *X,double *Y,int NDATI,int N1,int STEP,int I,int IUV
             if(H==iwl2print ||iw==1)
                 qDebug("... N=%d with NPM= %d -> set NPM=2",N,NPM);
             if(N>1 && N<NDATI){
+                // N moves inside the loop, so the bounds are checked before every read, not only
+                // at its start: with descending data N=1 used to read X[-1]
+                auto inside=[&](int n){ return n>=1 && n<=NDATI && n+STEP>=1 && n+STEP<=NDATI; };
                 bool adj=true;
-                while(adj && N>=1 && N<=NDATI && N+STEP>=1 && N+STEP<=NDATI){//keep X[N-1] and X[N+STEP-1] in bounds (was reading X[NDATI] past end)
+                while(adj && inside(N)){//keep X[N-1] and X[N+STEP-1] in bounds (was reading X[NDATI] past end)
                     if(X[N-1]>WL)
                         N=N-STEP;
-                    if(X[N+STEP-1]<WL)
+                    if(inside(N) && X[N+STEP-1]<WL)
                         N=N+STEP;
-                    if(X[N-1]<=WL && X[N-1+STEP]>=WL)
+                    if(inside(N) && X[N-1]<=WL && X[N-1+STEP]>=WL)
                         adj=false;
-                    if(H==iwl2print ||iw==1)
+                    if(inside(N) && (H==iwl2print ||iw==1))
                         qDebug("end while adj loop: N=%d X[N-1]=%f WL=%f X[N-1+STEP]=%f adj=%b",N,X[N-1],WL,X[N-1+STEP],adj);
                 }
             }
@@ -9334,64 +10929,14 @@ void ksemawc::CONVER(double *X,double *Y,int NDATI,int N1,int STEP,int I,int IUV
             c=-b*xs[0]+ys[0];
             //YFIN=b*(WL-xs[0])+ys[0]
         }
-        else if(NPM==3){//interpolation on 3 points
-            if(std::abs(xs[0]-xs[1])<.01 || std::abs(xs[1]-xs[2])<.01){
-                qDebug("ATTENTION: 2 data with same abscissa WL=%f xs[0]=%f xs[1]=%f xs[2]=%f\n!!!",
-                       WL,xs[0],xs[1],xs[2]);
-            }
-            double XD1=xs[0];
-            double XD2=xs[1];
-            double XD3=xs[2];
-            double YD1=ys[0];
-            double YD2=ys[1];
-            double YD3=ys[2];
-            double DETD=XD1*XD1*(XD2-XD3)-XD1*(XD2*XD2-XD3*XD3);
-            DETD=DETD+XD2*XD2*XD3-XD3*XD3*XD2;
-            a=YD1*(XD2-XD3)-XD1*(YD2-YD3);
-            a=(a+YD2*XD3-YD3*XD2)/DETD;
-            b=XD1*XD1*(YD2-YD3)-YD1*(XD2*XD2-XD3*XD3);
-            b=(b+XD2*XD2*YD3-XD3*XD3*YD2)/DETD;
-            c=XD1*XD1*(XD2*YD3-XD3*YD2);
-            c=c-XD1*(XD2*XD2*YD3-XD3*XD3*YD2);
-            c=(c+YD1*(XD2*XD2*XD3-XD3*XD3*XD2))/DETD;
-            if(H==iwl2print ||iw==1 ){
-                qDebug("Coeff parabola at 3 points:");
-                qDebug("X: %f %f %f",XD1,XD2,XD3);
-                qDebug("Y: %f %f %f",YD1,YD2,YD3);
-                qDebug("a= %f  b= %f  c= %f",a,b,c);
-                qDebug("FACO=%f ", FACO);
-            }
-        }
-
-        // fit/interpolation
-        else{ //if(NPM>3)
-            int mFit=NPM;
-            int nFit=3;
-            int lwa=mFit*nFit+5*nFit+mFit;
-            std::vector <int> iwa(nFit);
-            std::vector <double> p(nFit),fvec(mFit),wa(lwa);
-            p[2]=0.;
-            pTF2.resize(NPM);
-            for(int j=0;j<NPM;j++){
-                pTF2[j].x = xs[j];
-                pTF2[j].y = ys[j];
-                p[2]=p[2]+ys[j];
-            }
-            p[0]=0.;
-            p[1]=0.;
-            p[2]=p[2]/static_cast<double>(NPM);
-            double tol=sqrt(dpmpar(1));
-            int Info=lmdif1(FPAR, pTF2.data(), mFit, nFit, p.data(),fvec.data(), tol, iwa.data(), wa.data(), lwa);
-            if(Info<=0)
-                qWarning("improper input parameters");
-            c=p[2];
-            b=p[1];
-            a=p[0];
+        else{//3 points or more: least squares parabola, which through 3 points is the interpolating one
+            double yWL=parabolaAt(xs,ys,WL);
             if(H==iwl2print ||iw==1){
-                qDebug("coeff of BF parabolic:\na= %f  b= %f  c= %f",a,b,c);
+                qDebug("least squares parabola on %d points: value at WL %f",NPM,yWL);
                 for(int iii=0;iii<NPM;iii++)
                     qDebug()<< xs[iii]<<"\t"<<ys[iii];
             }
+            c=yWL;//a=b=0, so YFIN below is yWL
         }
 
         double YFIN=(a*WL*WL+b*WL+c)*FACO;
@@ -9449,10 +10994,14 @@ void ksemawc::CONVER(double *X,double *Y,int NDATI,int N1,int STEP,int I,int IUV
                 errY=YFIN*INSTR[3]+DL;
             if(I==3 || I==4 || I==5)
                 errY=YFIN*(INSTR[3]+INSTR[4])+DL;
+            if(I==6)
+                errY=pdsError(YFIN);
             if(iw==1)
                 qDebug("ms.measures[%d].value[%d]= %f",I-1,H-1,YFIN);
             ms.measures[I-1].error[H-1] = errY;
         }
+        if(I==N_CONV_PDS_ERR)//error of Apds from its file, resampled as the values
+            ms.measures[5].error[H-1]=std::max(std::abs(YFIN),PDS_MIN_ERR);
         if(I>=N_CONV_ELI_BASE && I<=N_CONV_ELI_BASE+7){//eli measurements
             int eOff = I - N_CONV_ELI_BASE;  // 0..7: even=Delta, odd=Psi
             if(eOff%2==0){
@@ -9497,17 +11046,6 @@ void ksemawc::CONVER(double *X,double *Y,int NDATI,int N1,int STEP,int I,int IUV
 }
 
 
-int FPAR(void *p, int m, int n, const double *x, double *fvec, int iflag){
-    PointToFit2 *punti = static_cast<PointToFit2*>(p);
-    for(int i=0;i<m;i++){
-        double xi = punti[i].x;
-        double yi = punti[i].y;
-        fvec[i] = yi - (x[0] * xi * xi + x[1] * xi + x[2]);
-    }
-    return(0);
-}
-
-
 void ksemawc::ensureGraph(int ic, int iRD){
     if(ic < 1 || ic > N_GRAPHS)
         return;
@@ -9541,6 +11079,7 @@ void ksemawc::ensureGraph(int ic, int iRD){
         if(iRD == 1){
             m_graphs[ic]->detachItems(QwtPlotItem::Rtti_PlotCurve, true);
             m_graphs[ic]->detachItems(QwtPlotItem::Rtti_PlotIntervalCurve, true);
+            m_graphs[ic]->detachItems(QwtPlotItem::Rtti_PlotLegend, true);// PlotEmission's, in the canvas
         }
         m_graphs[ic]->raise();
         m_graphs[ic]->activateWindow();
@@ -9560,8 +11099,15 @@ void ksemawc::PLOTline1bar2(int iL1B2, int iRD, int iCol, int ic,int Ndata, doub
         Py[i] = Yp[i];
     }
     if(ic == 13 && nint(par[31][5]) == 1){
-        if(Ymin > 0.) Ymin = log10(Ymin); else Ymin = log10(Ymax / 1.E+04);
-        Ymax = log10(Ymax);
+        // An empty box of the k range reads 0, which has no logarithm: log10(0) would make the
+        // axis infinite, and Qwt adds ticks to it until the memory runs out (std::bad_alloc).
+        // Without a maximum the range stays empty, 0..0, as on the linear axis.
+        if(Ymax > 0.){
+            if(Ymin > 0.) Ymin = log10(Ymin); else Ymin = log10(Ymax / 1.E+04);
+            Ymax = log10(Ymax);
+        }
+        else
+            Ymin = Ymax = 0.;
         for(int i = 0; i < Ndata; i++){
             double Yup = Yp[i] + ErrYp[i];
             double Ydw = Yp[i] - ErrYp[i];
@@ -9598,8 +11144,11 @@ void ksemawc::PLOTline1bar2(int iL1B2, int iRD, int iCol, int ic,int Ndata, doub
     // --- Trasform X ---
     double WEmin = rxy[20][1], WEmax = rxy[20][2];
     if(L1E2 == 2 && ic != 10 && ic != 11){
-        WEmin = 1240. / WEmin;
-        WEmax = 1240. / WEmax;
+        // An empty box of the graph range reads 0, as MCRange leaves it when nothing sets the
+        // range: it stays 0, as on the wavelength axis. 1240/0 would make the axis infinite,
+        // and Qwt adds ticks to it until the memory runs out (std::bad_alloc).
+        if(WEmin != 0.) WEmin = 1240. / WEmin;
+        if(WEmax != 0.) WEmax = 1240. / WEmax;
         for(int i = 0; i < Ndata; i++)
             Px[i] = 1240. / Px[i];
     }
@@ -9610,7 +11159,11 @@ void ksemawc::PLOTline1bar2(int iL1B2, int iRD, int iCol, int ic,int Ndata, doub
     dataPlot->setSamples(Px.data(), Py.data(), Ndata);
     int wT = static_cast<int>(rxy[24][3]);
     if(iL1B2 == 1){
-        dataPlot->setPen(QPen(myColor[iCol], wT, Qt::DotLine));
+        dataPlot->setPen(QPen(myColor[iCol], wT, penQwt));
+        if(ic == 9){//absorptance: a colour can come back with another line style, show it
+            dataPlot->setLegendAttribute(QwtPlotCurve::LegendShowLine, true);
+            dataPlot->setLegendIconSize(QSize(30, 8));
+        }
     }
     else{
         QwtPlotIntervalCurve *range_plot = new QwtPlotIntervalCurve("range");
@@ -9682,6 +11235,10 @@ void ksemawc::PLOTline1bar2(int iL1B2, int iRD, int iCol, int ic,int Ndata, doub
     }
 
     // Scale Y axis
+    // PlotEmission leaves the graph of the absorptance on a logarithmic axis: every plot here is
+    // on a linear one
+    if(dynamic_cast<QwtLogScaleEngine*>(graph->axisScaleEngine(0)))
+        graph->setAxisScaleEngine(0, new QwtLinearScaleEngine);
     if(ic == 7 && nint(par[33][5]) != 0)
         graph->setAxisScale(0, rxy[19][1], rxy[19][2], 0);
     else if(ic == 8 && nint(par[33][5]) != 0)
@@ -9825,6 +11382,9 @@ FdispResult FDISP(int iopt,double eV){
         long double E0=std::abs(pmOs[3+(i-1)*5][1]);
         long double D=std::abs(pmOs[4+(i-1)*5][1]);
         long double K=std::abs(pmOs[5+(i-1)*5][1]);
+        if(oscDisBroadening(ifu) && D<D_OSC_MIN)
+            D=D_OSC_MIN;//last resort: a null broadening makes the line shape singular
+                        //(projects saved before this check may still carry D=0)
         //qDebug("i=%d ifu=%d C=%Lf E0=%Lf D=%Lf K=%Lf",i,ifu,C,E0,D,K);
         eprj=0.;
         epij=0.;
@@ -9909,13 +11469,16 @@ FdispResult FDISP(int iopt,double eV){
             KTi=2.*(8.*r*r*log((4.*r+1.)/(4.*r)) + 8.*pow((r+1.),2.)*log((4.*r+4.)/(4.*r+3.))
                                - (1.+8.*r*(r+1.))*log((4.*r+3.)/(4.*r+1.)) );
             Ex=(E0+sqrt(E0*E0+E0*D*8.))/2.;
-            Ey=(E3+sqrt(E3*E3-E3*D*8.))/2.;
+            // With D>E3/8 the tail is less steep than the outer parabola (E-E3)^2/E^2 is anywhere, as the slope
+            // of its logarithm, 2E3/(E(E3-E)), is at least 8/E3. It joins the central one, where the slope
+            // goes from zero, at the maximum, to that of the outer one: the bisection below finds where.
+            Ey=(E3>D*8.) ? (E3+sqrt(E3*E3-E3*D*8.))/2. : E0+W/4.;
             TUx=C*16./KTi/(W*W)/(Ex*Ex)*(Ex-E0)*(Ex-E0); //  if(E<=Ex) then chi2=TUx*exp((E-Ex)/D)
             TUy=C*16./KTi/(W*W)/(Ey*Ey)*(Ey-E3)*(Ey-E3); //  if(E>=Ey) then chi2=TUy*exp(-(E-Ey)/D)
             if(Ex>E0+W/4.){
-                Eh=Ex;
+                Eh=E0+W*3./4.;
                 El=E0+W/4.;
-                for(int j=1;j<=13;j=j+1){
+                for(int j=1;j<=20;j=j+1){
                     Eb=(Eh+El)/2.; //bisection to find the energy for joining exponential and Tauc on th low energy side
                     derexp=C/KTi/(Eb*Eb)*(-(Eb-E0-W/2.)*(Eb-E0-W/2.)*16./(W*W)+2.)/D;
                     derparab=C/KTi/(Eb*Eb)*(32./W/W*(Eb-E0-W/2.)*((Eb-E0-W/2.)/Eb-1.)-4./Eb);
@@ -9931,8 +11494,8 @@ FdispResult FDISP(int iopt,double eV){
             }
             if(Ey<E0+W*3./4.){
                 Eh=E0+W*3./4.;
-                El=Ey;
-                for(int j=1;j<=13;j=j+1){
+                El=E0+W/4.;
+                for(int j=1;j<=20;j=j+1){
                     Eb=(Eh+El)/2.; //bisection to find the energy for joining exponential and Tauc on th high energy side
                     derexp=-C/KTi/(Eb*Eb)*(-(Eb-E0-W/2.)*(Eb-E0-W/2.)*16./(W*W)+2.)/D;
                     derparab=C/KTi/(Eb*Eb)*(32./W/W*(Eb-E0-W/2.)*((Eb-E0-W/2.)/Eb-1.)-4./Eb);
@@ -10024,10 +11587,8 @@ FdispResult FDISP(int iopt,double eV){
         }
         epr=epr+eprj;
         epi=epi+epij;
-        if(isnan(eprj) || isnan(epij)){
+        if(isnan(eprj) || isnan(epij))
             qWarning("->FDISP-ERROR: iopt=%d OscNumber=%d ifu=%d E(eV)=%f eprj=%Lf epij=%Lf C=%Lf",iopt,io-1,ifu,eV,eprj,epij,C);
-            iStop=true;
-        }
     }
     double r_sqn = sqrt(sqrt(epr*epr + epi*epi) + epr) / sqrt(2.);
     double r_sqk = par[11][1] * (sqrt(sqrt(epr*epr + epi*epi) - epr) / sqrt(2.)+kVolSca);
@@ -10239,92 +11800,195 @@ long double ImDirCodyUrb(long double E,long double C,long double E0,long double 
 }
 
 
+// Kramers-Kronig integral of the oscillators with Urbach tails (kinds 10-13) or M1-M2 critical
+// points (kinds 15, 16):
+//   chi1(E) = 2/pi PV int_Emin^Emax chi2(x) x/(x^2-E^2) dx
+// Writing x/(x^2-E^2) = F(x)/(x-E), with F(x)=chi2(x) x/(x+E), the singular part is subtracted:
+//   chi1(E) = 2/pi [ int_Emin^Emax (F(x)-F(E))/(x-E) dx + F(E) ln|(Emax-E)/(E-Emin)| ]
+// The first integrand is regular at x=E, and the formula is the same with E inside or outside
+// [Emin,Emax]. It is integrated by Gauss-Legendre, KK_NGL nodes on each piece where chi2 has a
+// single smooth formula: the pieces end where the line shape changes (Urbach joins, parabolas,
+// M1-M2 cusps), and square-root ends are removed by a change of variable (see KKPiece).
+// The number of nodes is fixed and the ends of the pieces are continuous functions of the
+// parameters, so chi1 is a smooth function of C, E0, D and K: no exit by tolerance, no rounding of
+// a number of strips, no jump for the finite-difference Jacobian of the fits to trip on.
+// See code-doc/integrali-kramers-kronig.md.
+static const int KK_NGL=24;
+struct KKPiece{
+    long double a,b;//ends of the piece; kkIntegral clips them to [Emin,Emax]
+    int map;        //change of variable x(t), t in [0,1]:
+                    //0: x=a+(b-a)t
+                    //1: x=a+(b-a)t^2, square-root cusp at a
+                    //2: x=b-(b-a)t^2, square-root cusp at b
+                    //3: x=E0+W sin^2(t), for sqrt((x-E0)(E3-x)) with W=E3-E0
+                    //4: x=a+(b-a)(3t^2-2t^3), between two cusps: the nodes crowd at both ends,
+                    //   where an E just outside the piece is a near pole of the integrand
+    long double E0,W;//map 3 only
+};
+
+// Gauss-Legendre nodes t[i] and weights w[i] on [0,1]
+struct KKGaussLegendre{
+    long double t[KK_NGL], w[KK_NGL];
+    KKGaussLegendre(){
+        const long double pi=3.141592653589793238462643383279502884L;
+        for(int i=0;i<KK_NGL;i++){
+            long double z=cos(pi*(i+0.75L)/(KK_NGL+0.5L)), dp=1.;
+            for(int it=0;it<100;it++){//Newton on the Legendre polynomial P_n(z)
+                long double p1=1., p2=0.;
+                for(int j=1;j<=KK_NGL;j++){
+                    long double p3=p2;
+                    p2=p1;
+                    p1=((2.*j-1.)*z*p2-(j-1.)*p3)/j;
+                }
+                dp=KK_NGL*(z*p1-p2)/(z*z-1.);
+                long double dz=p1/dp;
+                z-=dz;
+                if(std::abs(dz)<1e-19L) break;
+            }
+            t[i]=(1.-z)/2.;
+            w[i]=1./((1.-z*z)*dp*dp);
+        }
+    }
+};
+static const KKGaussLegendre& kkGaussLegendre(){
+    static const KKGaussLegendre gl;
+    return(gl);
+}
+
+// chi1(E) from chi2 = im(x), integrated on the np pieces pc
+template<class Im>
+static long double kkIntegral(long double E,long double Emin,long double Emax,const KKPiece* pc,int np,Im im){
+    if(!(Emax>Emin)) return(0.);//the absorption never reaches 1e-2 cm^-1: nothing to integrate
+    const KKGaussLegendre& gl=kkGaussLegendre();
+    long double FE=im(E)/2.;//F(E)
+    long double s=0.;
+    for(int ip=0;ip<np;ip++){
+        long double a=std::max(pc[ip].a,Emin), b=std::min(pc[ip].b,Emax);
+        if(!(b>a)) continue;
+        long double ta=0., tb=0.;
+        if(pc[ip].map==3){
+            ta=asin(sqrt(std::min(std::max((a-pc[ip].E0)/pc[ip].W,0.L),1.L)));
+            tb=asin(sqrt(std::min(std::max((b-pc[ip].E0)/pc[ip].W,0.L),1.L)));
+        }
+        for(int i=0;i<KK_NGL;i++){
+            long double t=gl.t[i], x, J;//J=dx/dt
+            switch(pc[ip].map){
+            case 1:
+                x=a+(b-a)*t*t;
+                J=2.*(b-a)*t;
+                break;
+            case 2:
+                x=b-(b-a)*t*t;
+                J=2.*(b-a)*t;
+                break;
+            case 3:{
+                long double th=ta+(tb-ta)*t, sn=sin(th);
+                x=pc[ip].E0+pc[ip].W*sn*sn;
+                J=pc[ip].W*sin(2.*th)*(tb-ta);
+                break;
+            }
+            case 4:
+                x=a+(b-a)*t*t*(3.-2.*t);
+                J=6.*(b-a)*t*(1.-t);
+                break;
+            default:
+                x=a+(b-a)*t;
+                J=b-a;
+            }
+            long double d=x-E, g;
+            if(std::abs(d)>(Emax-Emin)*1e-12L){
+                g=(im(x)*x/(x+E)-FE)/d;
+            }
+            else{//node on the pole: the integrand tends to F'(E)
+                long double dl=(Emax-Emin)*1e-7L;
+                g=(im(E+dl)*(E+dl)/(2.*E+dl)-im(E-dl)*(E-dl)/(2.*E-dl))/(2.*dl);
+            }
+            s+=gl.w[i]*J*g;
+        }
+    }
+    //with E on an end the log is cut: F(E) is there at most the 1e-2 cm^-1 of the limits
+    long double A=std::max(std::abs(Emax-E),(Emax-Emin)*1e-15L);
+    long double B=std::max(std::abs(E-Emin),(Emax-Emin)*1e-15L);
+    s+=FE*log(A/B);
+    return(s*2./PIG);
+}
+
+// Pieces from Emin to Emax between the breakpoints br[0..nb-1] (sorted here), all with map 0;
+// a breakpoint outside [Emin,Emax] leaves an empty piece, skipped by kkIntegral
+static int kkLinearPieces(long double Emin,long double Emax,long double* br,int nb,KKPiece* pc){
+    std::sort(br,br+nb);
+    int np=0;
+    long double a=Emin;
+    for(int i=0;i<nb;i++){
+        pc[np++]={a,br[i],0,0.,0.};
+        a=br[i];
+    }
+    pc[np++]={a,Emax,0,0.,0.};
+    return(np);
+}
+
+
 long double ReDirCodyUrb(long double E,long double C,long double E0,long double E3,long double D){
-// chi1 calculation by Kramers-Kronig integration
-    int nstep=50;
-    long double Ex, Ey, chi1, chi1old, Emin, Emax,Eminin, Emaxin, KCd, de, x;
-    int n1=0,n2=0;
+// chi1 calculation by Kramers-Kronig integration (kkIntegral)
+    long double Ex, Ey, Emin, Emax, KCd;
     KCd=PIG/16.*(E3-E0)*(E3-E0)*(2.*E0+E3-E0);
     Ex=((D+E3+E0)-sqrt(D*D+(E3-E0)*(E3-E0)))/2.;
     Ey=((E3+E0-D)+sqrt(D*D+(E3-E0)*(E3-E0)))/2.;
     //Emin, Emax calculation so that alpha(Em)<1e-2 cm^-1
-    Eminin=log(1.973e-7/(E0*C/KCd*sqrt((Ex-E0)*(E3-Ex))*exp(-Ex/D)))*D;
-    Emaxin=-log(1.973e-7/(E3*C/KCd*sqrt((Ey-E0)*(E3-Ey))*exp(Ey/D)))*D;
-    chi1=0.;
-    do{
-        chi1old=chi1;
-        chi1=0.;
-        Emax=Emaxin;
-        Emin=Eminin;
-        if (E>=Emax || E<=Emin){
-            de=(Emax-Emin)/nstep;
-            n1=2*static_cast<int>((Emax-Emin)/de/2.); //n1 must be even
-            n2=0.;
-        }
-        else{
-            de=(Emax-Emin)/nstep;
-            if((Emax-E)<de*2.){
-                Emax=E+de*2.;
-                n1=2;
-            }
-            else{
-                n1=2*static_cast<int>((Emax-E)/de/2.); //n1 must be even
-            }
-            de=(Emax-E)/n1;
-            n2=2*static_cast<int>((E-Emin)/de/2.); //n2 must be even
-            Emin=E-de*n2;
-        }
-        for(int j=1;j<=(n1+n2+1);j=j+2){
-            if (n2!=0){
-                x=E+de*(j-n2);
-            }
-            else{
-                x=Emin+de*j;
-            }
-            chi1=chi1+ImDirCodyUrb(x,C,E0,E3,D)*x/(x*x-E*E);
-        }
-        chi1=chi1*2.*de*2./PIG;
-        nstep=nstep*2;
-    }while(std::abs((chi1-chi1old)/chi1)>0.001 && nstep<801);
-    return(chi1);
+    //the exp(-+E/D) factors are taken out of the log analytically: kept inside they
+    //overflow to 0/inf as soon as D is small, giving Emin/Emax = -+inf
+    Emin=Ex+log(1.973e-7/(E0*C/KCd*sqrt((Ex-E0)*(E3-Ex))))*D;
+    Emax=Ey-log(1.973e-7/(E3*C/KCd*sqrt((Ey-E0)*(E3-Ey))))*D;
+    if(Emin<0.) Emin=0.;//the K-K integral is defined on positive energies only: with a wide
+                        //Urbach tail (large D) Emin turns negative and the integration nodes
+                        //straddle the spurious pole at x=-E, spoiling chi1
+    //pieces: Urbach tail, sqrt((x-E0)(E3-x)) between the joins Ex and Ey, Urbach tail
+    KKPiece pc[3]={{Emin,Ex,0,0.,0.},{Ex,Ey,3,E0,E3-E0},{Ey,Emax,0,0.,0.}};
+    return(kkIntegral(E,Emin,Emax,pc,3,[&](long double x){ return ImDirCodyUrb(x,C,E0,E3,D); }));
+}
+
+
+// Real roots of x^3 + a2*x^2 + a1*x + a0, returned in root[] in decreasing order;
+// gives back how many there are (3 or 1).
+// The former inline solution only covered the casus irreducibilis (three real roots,
+// discriminant q^3+r^2 < 0): it took sqrt() of -(q^3+r^2), negative as soon as the cubic
+// has a single real root, so the joining energies came out NaN. That happens for ordinary
+// parameters - e.g. E0=3.46 eV, W=19 eV, D>~0.75 eV on the high-energy side.
+static int cubicRealRoots(long double a2,long double a1,long double a0,long double* root){
+    long double q=a1/3.-a2*a2/9.;
+    long double r=(a1*a2-a0*3.)/6.-a2*a2*a2/27.;
+    long double dis=q*q*q+r*r;
+    if(dis<0.){//three real roots: root[0]>root[1]>root[2]
+        long double rad=sqrt(-q);
+        long double phi=acos(r/sqrt(-q*q*q));
+        for(int k=0;k<3;k++)
+            root[k]=2.*rad*cos((phi-2.*PIG*k)/3.)-a2/3.;
+        return 3;
+    }
+    long double sd=sqrt(dis);//single real root: Cardano with real cube roots
+    root[0]=cbrt(r+sd)+cbrt(r-sd)-a2/3.;
+    return 1;
+}
+
+
+// Ex, Ey: energies where the direct-Tauc profile is joined to the Urbach exponentials,
+// i.e. where dln(chi2)/dE = +-1/D. With three real roots the joining points are the
+// middle one (low side) and the largest one (high side), as in the original code;
+// the other roots are unphysical.
+static void dirTaucUrbJoin(long double E0,long double E3,long double D,long double& Ex,long double& Ey){
+    long double root[3];
+    int n=cubicRealRoots(D-E0-E3, E0*E3-D*(E3+E0)*1.5, D*E0*E3*2., root);
+    Ex=root[n==3?1:0];
+    cubicRealRoots(-D-E0-E3, E0*E3+D*(E3+E0)*1.5, -D*E0*E3*2., root);
+    Ey=root[0];
 }
 
 
 long double ImDirTaucUrb(long double E,long double C,long double E0,long double E3,long double D){
-    long double Ex, Ey, chi2, q, a1,a2,a0,r;
-    complex<long double> s1,s2;
-    complex<long double> aim(0.,1.);
+    long double Ex, Ey, chi2;
     long double KTd=PIG/2.*(E0+E3-2.*sqrt(E0*E3));
 
-    a2=D-E0-E3;
-    a1=E0*E3-D*(E3+E0)*1.5;
-    a0=D*E0*E3*2.;
-    q=a1/3.-a2*a2/9.;
-    r=(a1*a2-a0*3.)/6.-a2*a2*a2/27.;
-
-//  long double dis=q*q*q+r*r;
-    s1=pow((r+aim*sqrt(-(q*q*q+r*r))),1./3.);
-    s2=pow((r-aim*sqrt(-(q*q*q+r*r))),1./3.);
-
-//    Ex=real(s1+s2-a2/3.); unphysical root
-    long double r32=sqrt(3.)/2.;
-    long double due=2.;
-//   Ex=real(aim*(s1-s2)*r32-(s1+s2)/due-a2/3.); unphysical root
-    Ex=real(-aim*(s1-s2)*r32-(s1+s2)/due-a2/3.);
-
-    a2=-D-E0-E3;
-    a1=E0*E3+D*(E3+E0)*1.5;
-    a0=-D*E0*E3*2.;
-    q=a1/3.-a2*a2/9.;
-    r=(a1*a2-a0*3.)/6.-a2*a2*a2/27.;
-
-//  long double dis=q*q*q+r*r;
-    s1=pow((r+aim*sqrt(-(q*q*q+r*r))),1./3.);
-    s2=pow((r-aim*sqrt(-(q*q*q+r*r))),1./3.);
-
-    Ey=real(s1+s2-a2/3.);
-//   Ey=real(aim*(s1-s2)*r32-(s1+s2)/due-a2/3.); unphysical root
-//   Ey=real(-aim*(s1-s2)*r32-(s1+s2)/due-a2/3.); unphysical root
+    dirTaucUrbJoin(E0,E3,D,Ex,Ey);
 
     if(E<Ex){
         chi2=C/KTd*sqrt((Ex-E0)*(E3-Ex))*exp((E-Ex)/D)/(Ex*Ex);
@@ -10340,83 +12004,19 @@ long double ImDirTaucUrb(long double E,long double C,long double E0,long double 
 
 
 long double ReDirTaucUrb(long double E,long double C,long double E0,long double E3,long double D){
-    long double Ex, Ey, chi1, chi1old, Emin, Emax, Eminin, Emaxin, de, x, q, a1,a2,a0,r;
-    int n1=0,n2=0;
-    complex<long double> s1,s2;
-    complex<long double> aim(0.,1.);
+// chi1 calculation by Kramers-Kronig integration (kkIntegral)
+    long double Ex, Ey, Emin, Emax;
     long double KTd=PIG/2.*(E0+E3-2.*sqrt(E0*E3));
 
-    a2=D-E0-E3;
-    a1=E0*E3-D*(E3+E0)*1.5;
-    a0=D*E0*E3*2.;
-    q=a1/3.-a2*a2/9.;
-    r=(a1*a2-a0*3.)/6.-a2*a2*a2/27.;
-    s1=pow((r+aim*sqrt(-(q*q*q+r*r))),1./3.);
-    s2=pow((r-aim*sqrt(-(q*q*q+r*r))),1./3.);
+    dirTaucUrbJoin(E0,E3,D,Ex,Ey);
 
-//    Ex=real(s1+s2-a2/3.); unphysical root
-    long double r32=sqrt(3.)/2.;
-    long double due=2.;
-//   Ex=real(aim*(s1-s2)*r32-(s1+s2)/due-a2/3.); unphysical root
-    Ex=real(-aim*(s1-s2)*r32-(s1+s2)/due-a2/3.);
-
-    a2=-D-E0-E3;
-    a1=E0*E3+D*(E3+E0)*1.5;
-    a0=-D*E0*E3*2.;
-    q=a1/3.-a2*a2/9.;
-    r=(a1*a2-a0*3.)/6.-a2*a2*a2/27.;
-    s1=pow((r+aim*sqrt(-(q*q*q+r*r))),1./3.);
-    s2=pow((r-aim*sqrt(-(q*q*q+r*r))),1./3.);
-
-    Ey=real(s1+s2-a2/3.);
-//   Ey=real(aim*(s1-s2)*r32-(s1+s2)/due-a2/3.); unphysical root
-//   Ey=real(-aim*(s1-s2)*r32-(s1+s2)/due-a2/3.); unphysical root
-
-
-    // chi1 calculation by Kramers-Kronig integration
-
-    int nstep=50;
     //Emin, Emax calculation so that alpha(Em)<1e-2 cm^-1
-    Eminin=log(1.973e-7/(E0*C/KTd/(Ex*Ex)*sqrt((Ex-E0)*(E3-Ex))*exp(-Ex/D)))*D;
-    Emaxin=-log(1.973e-7/(E3*C/KTd/(Ey*Ey)*sqrt((Ey-E0)*(E3-Ey))*exp(Ey/D)))*D;
-
-    chi1=0.;
-    do{
-        chi1old=chi1;
-        chi1=0.;
-        Emax=Emaxin;
-        Emin=Eminin;
-        if (E>=Emax || E<=Emin){
-            de=(Emax-Emin)/nstep;
-            n1=2*static_cast<int>((Emax-Emin)/de/2.); //n1 must be even
-            n2=0.;
-        }
-        else{
-            de=(Emax-Emin)/nstep;
-            if((Emax-E)<de*2.){
-                Emax=E+de*2.;
-                n1=2;
-            }
-            else{
-                n1=2*static_cast<int>((Emax-E)/de/2.); //n1 must be even
-            }
-            de=(Emax-E)/n1;
-            n2=2*static_cast<int>((E-Emin)/de/2.); //n2 must be even
-            Emin=E-de*n2;
-        }
-        for(int j=1;j<=(n1+n2+1);j=j+2){
-            if (n2!=0){
-                x=E+de*(j-n2);
-            }
-            else{
-                x=Emin+de*j;
-            }
-            chi1=chi1+ImDirTaucUrb(x,C,E0,E3,D)*x/(x*x-E*E);
-        }
-        chi1=chi1*2.*de*2./PIG;
-        nstep=nstep*2;
-    }while(std::abs((chi1-chi1old)/chi1)>0.001 && nstep<801);
-    return(chi1);
+    Emin=Ex+log(1.973e-7/(E0*C/KTd/(Ex*Ex)*sqrt((Ex-E0)*(E3-Ex))))*D;//see ReDirCodyUrb
+    Emax=Ey-log(1.973e-7/(E3*C/KTd/(Ey*Ey)*sqrt((Ey-E0)*(E3-Ey))))*D;
+    if(Emin<0.) Emin=0.;//see ReDirCodyUrb: no integration below zero energy
+    //pieces: Urbach tail, sqrt((x-E0)(E3-x))/x^2 between the joins Ex and Ey, Urbach tail
+    KKPiece pc[3]={{Emin,Ex,0,0.,0.},{Ex,Ey,3,E0,E3-E0},{Ey,Emax,0,0.,0.}};
+    return(kkIntegral(E,Emin,Emax,pc,3,[&](long double x){ return ImDirTaucUrb(x,C,E0,E3,D); }));
 }
 
 
@@ -10461,8 +12061,8 @@ long double ImIndirCodyUrb(long double E,long double C,long double E0,long doubl
 
 
 long double ReIndirCodyUrb(long double E,long double C,long double E0,long double E3,long double D){
-    long double Ex, Ey, chi1, chi1old, Emin, Emax,Eminin, Emaxin,W, KCi, de, x;
-    int n1=0,n2=0;
+// chi1 calculation by Kramers-Kronig integration (kkIntegral)
+    long double Ex, Ey, Emin, Emax, W, KCi;
     W=E3-E0;
     KCi=W*(E0+W*0.5);
     if(2.*D<=W/4.){
@@ -10474,49 +12074,15 @@ long double ReIndirCodyUrb(long double E,long double C,long double E0,long doubl
         Ey=E0+W/2.-D+sqrt(D*D+W*W/8.);
     }
     //Emin, Emax calculation so that alpha(Em)<1e-2 cm^-1
-    Eminin=log(1.973e-7/(E0*C*16./KCi/(W*W)*(Ex-E0)*(Ex-E0)*exp(-Ex/D)))*D;
-    Emaxin=-log(1.973e-7/(E3*C*16./KCi/(W*W)*(Ey-E3)*(Ey-E3)*exp(Ey/D)))*D;
-
-    // chi1 calculation by Kramers-Kronig integration
-
-    int nstep=50;
-    chi1=0.;
-    do{
-        chi1old=chi1;
-        chi1=0.;
-        Emax=Emaxin;
-        Emin=Eminin;
-        if (E>=Emax || E<=Emin){
-            de=(Emax-Emin)/nstep;
-            n1=2*static_cast<int>((Emax-Emin)/de/2.); //n1 must be even
-            n2=0.;
-        }
-        else{
-            de=(Emax-Emin)/nstep;
-            if((Emax-E)<de*2.){
-                Emax=E+de*2.;
-                n1=2;
-            }
-            else{
-                n1=2*static_cast<int>((Emax-E)/de/2.); //n1 must be even
-            }
-            de=(Emax-E)/n1;
-            n2=2*static_cast<int>((E-Emin)/de/2.); //n2 must be even
-            Emin=E-de*n2;
-        }
-        for(int j=1;j<=(n1+n2+1);j=j+2){
-            if (n2!=0){
-                x=E+de*(j-n2);
-            }
-            else{
-                x=Emin+de*j;
-            }
-            chi1=chi1+ImIndirCodyUrb(x,C,E0,E3,D)*x/(x*x-E*E);
-        }
-        chi1=chi1*2.*de*2./PIG;
-        nstep=nstep*2;
-    }while(std::abs((chi1-chi1old)/chi1)>0.001 && nstep<801);
-    return(chi1);
+    Emin=Ex+log(1.973e-7/(E0*C*16./KCi/(W*W)*(Ex-E0)*(Ex-E0)))*D;//see ReDirCodyUrb
+    Emax=Ey-log(1.973e-7/(E3*C*16./KCi/(W*W)*(Ey-E3)*(Ey-E3)))*D;
+    if(Emin<0.) Emin=0.;//see ReDirCodyUrb: no integration below zero energy
+    //pieces: Urbach tails and the parabolas, which change at E0+W/4 and E0+3W/4; with 2D>W/4
+    //there is a single parabola and those two ends only split it
+    long double br[4]={Ex,E0+W/4.,E0+W*3./4.,Ey};
+    KKPiece pc[5];
+    int np=kkLinearPieces(Emin,Emax,br,4,pc);
+    return(kkIntegral(E,Emin,Emax,pc,np,[&](long double x){ return ImIndirCodyUrb(x,C,E0,E3,D); }));
 }
 
 
@@ -10543,52 +12109,18 @@ long double ImIndirTaucUrb(long double E,long double C,long double E0,long doubl
 
 
 long double ReIndirTaucUrb(long double E,long double C,long double E0,long double E3,long double D,long double Ex,long double Ey,long double TUx,long double TUy, long double KTi){
-    long double chi1, chi1old, Eminin, Emaxin, Emin, Emax, de, x;
-    int n1=0,n2=0;
+// chi1 calculation by Kramers-Kronig integration (kkIntegral)
+    long double Emin, Emax, W=E3-E0;
     //Emin, Emax calculation so that alpha(Em)<1e-2 cm^-1
-    Eminin=log(1.973e-7/(E0*TUx*exp(-Ex/D)))*D;
-    Emaxin=-log(1.973e-7/(E3*TUy*exp(Ey/D)))*D;
-
-    // chi1 calculation by Kramers-Kronig integration
-
-    int nstep=50;
-    chi1=0.;
-    do{
-        chi1old=chi1;
-        chi1=0.;
-        Emax=Emaxin;
-        Emin=Eminin;
-        if (E>=Emax || E<=Emin){
-            de=(Emax-Emin)/nstep;
-            n1=2*static_cast<int>((Emax-Emin)/de/2.); //n1 must be even
-            n2=0.;
-        }
-        else{
-            de=(Emax-Emin)/nstep;
-            if((Emax-E)<de*2.){
-                Emax=E+de*2.;
-                n1=2;
-            }
-            else{
-                n1=2*static_cast<int>((Emax-E)/de/2.); //n1 must be even
-            }
-            de=(Emax-E)/n1;
-            n2=2*static_cast<int>((E-Emin)/de/2.); //n2 must be even
-            Emin=E-de*n2;
-        }
-        for(int j=1;j<=(n1+n2+1);j=j+2){
-            if (n2!=0){
-                x=E+de*(j-n2);
-            }
-            else{
-                x=Emin+de*j;
-            }
-            chi1=chi1+ImIndirTaucUrb(x,C,E0,E3,D,Ex,Ey,TUx,TUy,KTi)*x/(x*x-E*E);
-        }
-        chi1=chi1*2.*de*2./PIG;
-        nstep=nstep*2;
-    }while(std::abs((chi1-chi1old)/chi1)>0.001 && nstep<801);
-    return(chi1);
+    Emin=Ex+log(1.973e-7/(E0*TUx))*D;//see ReDirCodyUrb
+    Emax=Ey-log(1.973e-7/(E3*TUy))*D;
+    if(Emin<0.) Emin=0.;//see ReDirCodyUrb: no integration below zero energy
+    //pieces: Urbach tails and the parabolas of ImIndirTaucUrb, which change at Ex, E0+W/4,
+    //E0+3W/4 and Ey (in this order or not: FDISP may move Ex above E0+W/4 and Ey below E0+3W/4)
+    long double br[4]={Ex,E0+W/4.,E0+W*3./4.,Ey};
+    KKPiece pc[5];
+    int np=kkLinearPieces(Emin,Emax,br,4,pc);
+    return(kkIntegral(E,Emin,Emax,pc,np,[&](long double x){ return ImIndirTaucUrb(x,C,E0,E3,D,Ex,Ey,TUx,TUy,KTi); }));
 }
 
 
@@ -10613,49 +12145,12 @@ long double ImCodyM1M2(long double E,long double C,long double E0,long double E3
 
 
 long double ReCodyM1M2(long double E,long double C,long double E0,long double E3,long double D){
-// chi1 calculation by Kramers-Kronig integration
-    int nstep=50;
-    long double chi1, chi1old, Emin, Emax,Eminin, Emaxin, de, x;
-    int n1=0,n2=0;
-    Eminin=E0;
-    Emaxin=E3;
-    chi1=0.;
-    do{
-        chi1old=chi1;
-        chi1=0.;
-        Emax=Emaxin;
-        Emin=Eminin;
-        if (E>=Emax || E<=Emin){
-            de=(Emax-Emin)/nstep;
-            n1=2*static_cast<int>((Emax-Emin)/de/2.); //n1 must be even
-            n2=0.;
-        }
-        else{
-            de=(Emax-Emin)/nstep;
-            if((Emax-E)<de*2.){
-                Emax=E+de*2.;
-                n1=2;
-            }
-            else{
-                n1=2*static_cast<int>((Emax-E)/de/2.); //n1 must be even
-            }
-            de=(Emax-E)/n1;
-            n2=2*static_cast<int>((E-Emin)/de/2.); //n2 must be even
-            Emin=E-de*n2;
-        }
-        for(int j=1;j<=(n1+n2+1);j=j+2){
-            if (n2!=0){
-                x=E+de*(j-n2);
-            }
-            else{
-                x=Emin+de*j;
-            }
-            chi1=chi1+ImCodyM1M2(x,C,E0,E3,D)*x/(x*x-E*E);
-        }
-        chi1=chi1*2.*de*2./PIG;
-        nstep=nstep*2;
-    }while(std::abs((chi1-chi1old)/chi1)>0.001 && nstep<801);
-    return(chi1);
+// chi1 calculation by Kramers-Kronig integration (kkIntegral)
+    //chi2 vanishes outside [E0,E3] and has square-root cusps at the critical points EM-D and EM+D
+    //(FDISP keeps D<=0.45(E3-E0), so EM-D>E0)
+    long double EM=(E0+E3)/2.;
+    KKPiece pc[3]={{E0,EM-D,2,0.,0.},{EM-D,EM+D,4,0.,0.},{EM+D,E3,1,0.,0.}};
+    return(kkIntegral(E,E0,E3,pc,3,[&](long double x){ return ImCodyM1M2(x,C,E0,E3,D); }));
 }
 
 
@@ -10679,49 +12174,11 @@ long double ImTaucM1M2(long double E,long double C,long double E0,long double E3
 
 
 long double ReTaucM1M2(long double E,long double C,long double E0,long double E3,long double D){
-// chi1 calculation by Kramers-Kronig integration
-    int nstep=50;
-    long double chi1, chi1old, Emin, Emax,Eminin, Emaxin, de, x;
-    int n1=0,n2=0;
-    Eminin=E0;
-    Emaxin=E3;
-    chi1=0.;
-    do{
-        chi1old=chi1;
-        chi1=0.;
-        Emax=Emaxin;
-        Emin=Eminin;
-        if (E>=Emax || E<=Emin){
-            de=(Emax-Emin)/nstep;
-            n1=2*static_cast<int>((Emax-Emin)/de/2.); //n1 must be even
-            n2=0.;
-        }
-        else{
-            de=(Emax-Emin)/nstep;
-            if((Emax-E)<de*2.){
-                Emax=E+de*2.;
-                n1=2;
-            }
-            else{
-                n1=2*static_cast<int>((Emax-E)/de/2.); //n1 must be even
-            }
-            de=(Emax-E)/n1;
-            n2=2*static_cast<int>((E-Emin)/de/2.); //n2 must be even
-            Emin=E-de*n2;
-        }
-        for(int j=1;j<=(n1+n2+1);j=j+2){
-            if (n2!=0){
-                x=E+de*(j-n2);
-            }
-            else{
-                x=Emin+de*j;
-            }
-            chi1=chi1+ImTaucM1M2(x,C,E0,E3,D)*x/(x*x-E*E);
-        }
-        chi1=chi1*2.*de*2./PIG;
-        nstep=nstep*2;
-    }while(std::abs((chi1-chi1old)/chi1)>0.001 && nstep<801);
-    return(chi1);
+// chi1 calculation by Kramers-Kronig integration (kkIntegral)
+    //see ReCodyM1M2
+    long double EM=(E0+E3)/2.;
+    KKPiece pc[3]={{E0,EM-D,2,0.,0.},{EM-D,EM+D,4,0.,0.},{EM+D,E3,1,0.,0.}};
+    return(kkIntegral(E,E0,E3,pc,3,[&](long double x){ return ImTaucM1M2(x,C,E0,E3,D); }));
 }
 
 
@@ -10770,6 +12227,9 @@ void ksemawc::ASSEMBLER(int iwl, int ikind, double teta, double vot[6][3]){
     int Nlayer=stack.nLayers();
 
     //*** loop on the interfaces = Nlayer+1
+    // Apds, PSI and DELTA come from the first coherent group the light meets: a group behind a
+    // bulk is not coherent with it, and it must not overwrite them.
+    bool frontGroupDone=false;
     int i=1;
     while(i<=Nlayer+1){
         int ncoe=0;
@@ -10785,21 +12245,19 @@ void ksemawc::ASSEMBLER(int iwl, int ikind, double teta, double vot[6][3]){
                     ncoe=ncoe+1;
                 }
                 BUILDER(iwl,ikind,ifst,ncoe,pq,vosi);
-                //save the physical parameters affering to the single interface
-                vot[4][1]=vosi[4][1];// save Apds
-                vot[5][1]=vosi[5][1];// save PSI
-                vot[5][2]=vosi[5][2];// salva DELTA
             }
 
             //bulk with roughness
             else if(stack.layers[i-1].roughness.value > 0.){ //rough bulk!
                 ncoe=1;//need to use builder
                 BUILDER(iwl,ikind,ifst,ncoe,pq,vosi);//pq was theta
-                //save the physical parameters affering to the single interface
-                vot[4][1]=vosi[4][1];// Apds
-                vot[5][1]=vosi[5][1];// PSI
-                vot[5][2]=vosi[5][2];// DELTA
                 ncoe=0;//reset
+            }
+            if(!frontGroupDone){//save the physical parameters affering to the single interface
+                vot[4][1]=vosi[4][1];// save Apds
+                vot[5][1]=vosi[5][1];// save PSI
+                vot[5][2]=vosi[5][2];// salva DELTA
+                frontGroupDone=true;
             }
         }
 
@@ -10844,7 +12302,7 @@ void ksemawc::ASSEMBLER(int iwl, int ikind, double teta, double vot[6][3]){
                     //*** PSI e DELTA
                     rr=((mupp-mdwp)/(mupp+mdwp))/((mups-mdws)/(mups+mdws));
                     vot[5][1]=atan(std::abs(rr))/deg2rad;//PSI
-                    vot[5][2]=arg(rr)/deg2rad;//DELTA
+                    vot[5][2]=arg(-rr)/deg2rad;//DELTA, in the convention of BUILDER
                 }
             }
         }
@@ -10885,17 +12343,22 @@ void ksemawc::BUILDER(int iwl,int ikind,int ifst,int ncoe, std::complex<double> 
     // 1..imax are filled from the stack, the extra row must not hold garbage.
     constexpr int NLB=N_LAYER_HARD_MAX+2;
     int ivnk,NFA,iv[NLB]={},irougfa[NLB]={},irougms[NLB]={},iv2[NLB]={};
+    // Per rough interface: which corrugation (= conformal chain) it belongs to, and
+    // whether each of its two half sub-layers exists - a conformal layer keeps a rigid
+    // constant thickness and emits none.
+    int irouggr[NLB]={},irougUp[NLB]={},irougDw[NLB]={};
     int nu[NLB][3]={};
     //           [ i][0]=Nlayer with thickness nonuniform
     //           [ i][1]=NFAmin
-    //           [ i][1]=NFAmax
+    //           [ i][2]=NFAmax
     double ds[NLB]={},gn[NLB]={},cn[NLB]={},gk[NLB]={},
             ck[NLB]={},ru[NLB]={},nmedio,kmedio,al[NLB]={},VNK[N_CNK_HARD_MAX+1][3],
-            dz,BpN,zz,ApN,ApK,BpK,CpK,CpN,Rs,R1s,Rp,R1p,Ts,Tp,As,Ap,ra,Ps,Pp,
-            dsnu[NLB]={},DELTA,PSI;
+            dz,BpN,zz,ApN,ApK,BpK,CpK,CpN,Rs,R1s,Rp,R1p,Ts,Tp,As,Ap,ra,
+            dsnu[NLB]={};
     std::vector<double> d;
-    complex<double> NQ,mus,mup,rhoS,rhopS,tauS,rhoP,rhopP,tauP,nq1,mus1,mup1,out[10][3],Bs,Cs,Bp,Cp,denoS,denoP;
+    complex<double> NQ,mus,mup,rhoS,rhopS,tauS,rhoP,rhopP,tauP,nq1,mus1,mup1,out[10][3];
     std::vector<std::complex<double>> ir;
+    std::vector<int> own;//layer each phase is made of, 0 = not a layer of the stack (input/exit medium)
 
     // Subroutine for build-up the indicated coherent part of the multilayer and/or roughness
     double wl=ms.lambda[iwl-1];//wavelength
@@ -10914,10 +12377,30 @@ void ksemawc::BUILDER(int iwl,int ikind,int ifst,int ncoe, std::complex<double> 
         ck[i]=l.kCurv.value;
         ru[i]=l.roughness.value;
         dsnu[i]=l.nonUniformity.value;
-        if(ru[i]>0.){//reduce the thickness of the layers which interface is rough for 3*sigma
-            ds[i]=ds[i]-3.*ru[i];
-            if(i>1)
-                ds[i-1]=ds[i-1]-3.*ru[i];
+    }
+    // Roughness amplitudes and the thickness each layer gives up to them. ru[] is
+    // replaced by the EFFECTIVE amplitude: a conformal layer shows 0 in the GUI but
+    // its upper interface is as rough as the one it grew on, so the corrugation
+    // propagates up through the whole conformal chain.
+    bool conf[NLB]={};//also read below, when the rough interfaces are laid out
+    {
+        double Dnom[NLB]={}, eff[NLB]={};
+        for(int i=1;i<=imax;i++){
+            Dnom[i]=ds[i];
+            conf[i]=stack.layers[i-1].conformal;
+        }
+        roughnessProfile(imax, Dnom, ru, conf, eff, ds);
+        for(int i=1;i<=imax;i++) ru[i]=eff[i];
+    }
+    // The GUI keeps ds >= 0 (AdjRoughMax), but a fit step or a project written by an
+    // older version can still violate it: clamp instead of carrying a negative
+    // thickness into the transfer matrix.
+    for(int i=1;i<=imax;i++){
+        if(ds[i]<0.){
+            if(iwl==iwl2print)
+                qDebug("Layer %d: D=%f too thin for the roughness of its interfaces, ds clamped to 0",
+                       i,stack.layers[i-1].thickness.value);
+            ds[i]=0.;
         }
     }
 
@@ -10928,6 +12411,8 @@ void ksemawc::BUILDER(int iwl,int ikind,int ifst,int ncoe, std::complex<double> 
     ir.push_back(complex<double>(VNK[ivnk1][1],-VNK[ivnk1][2]));//this is ir[1]
     d.push_back(0.);//to create d[0] which is not used
     d.push_back(0.);//d[1]
+    own.push_back(0);
+    own.push_back(ifst-1);
     if(ifst>1){
         ivnk1=stack.layers[ifst-2].materialIndex;
         ir[1]=complex<double>(VNK[ivnk1][1],-VNK[ivnk1][2]);
@@ -10937,31 +12422,74 @@ void ksemawc::BUILDER(int iwl,int ikind,int ifst,int ncoe, std::complex<double> 
     // set index vector and refractive indices
     int ims=ifst;
     int nroug=0;
+    int ngr=0;      //number of independent corrugations (one per conformal chain)
+    int lastBase=-1;//first non-conformal layer of the chain the previous interface belonged to
     int Nnouni=0;
     int iDWroug=0;
+    int iSkipped=0;//last layer left out of the phases by the test below
+    // ASSEMBLER calls BUILDER on a rough bulk to get its upper interface only: the stack is
+    // that interface, closed by the bulk itself and not by the layer below it.
+    const bool roughBulk=(ncoe==1 && nint(al[ifst])==1);
     // The trailing (ims==ifst+ncoe) pass adds the rough interface shared with the
     // NEXT layer down; ims<=imax is REQUIRED because that layer only exists when
     // the coherent group does not end on the last one. Without it, a rough bulk as
     // last layer (ncoe=1, ifst=imax) reads ru[imax+1] and then indexes
     // stack.layers[imax] out of bounds.
-    while(ims<=(ifst+ncoe-1) || (ims==ifst+ncoe && ims<=imax && ru[ims]>0. && iDWroug==0)){
-        if(ds[ims]<0.00001){
-            if(iwl==iwl2print) qDebug("Skip layer %d because has zero thickness",ims);
+    while(ims<=(ifst+ncoe-1) || (ims==ifst+ncoe && ims<=imax && !roughBulk && ru[ims]>RUG_MIN && iDWroug==0)){
+        // Skip only layers that contribute nothing at all. A layer whose bulk part
+        // vanished under the 3*sigma trim (ds<=0) still carries its rough interface:
+        // discarding it here removed the whole 6*sigma graded transition from the
+        // stack, so R/T jumped to a thickness-independent value as soon as
+        // D <= 3*(ru[i]+ru[i+1]). The bulk part alone is skipped by the ds>0.00001
+        // test further down.
+        if(ds[ims]<0.00001 && ru[ims]<=RUG_MIN){
+            if(iwl==iwl2print) qDebug("Skip layer %d: zero thickness and no roughness",ims);
+            iSkipped=ims;
             ims++;
             continue;
         }
         // roughness
-        if(ru[ims]>0.01){// add double layer for roughness
+        if(ru[ims]>RUG_MIN){// add double layer for roughness
             nroug=nroug+1;//one more rough-interface
+            // A conformal layer is a rigid sheet of constant thickness: it supplies no
+            // variable half sub-layer, neither above nor below itself, and the corresponding
+            // thickness is left at 0 (a null layer is the identity in CALFRE). The top
+            // interface of a conformal chain thus carries the (3+ra)*sigma of the medium
+            // above and the bottom one the (3-ra)*sigma of the first non-conformal layer
+            // below: still 6*sigma in total, so the column height stays constant and every
+            // realisation keeps the same phase reference.
+            irougUp[nroug]=(ims>1 && conf[ims-1]) ? 0 : 1;//upper half: material of layer ims-1
+            irougDw[nroug]=conf[ims]              ? 0 : 1;//lower half: material of layer ims
+            // All the interfaces of one conformal chain describe the SAME corrugation, so
+            // they must share one realisation of ra. They are grouped on the first
+            // non-conformal layer at or below ims, which is common to the whole chain.
+            int base=ims;
+            while(base<imax && conf[base]) base++;
+            if(base!=lastBase){ ngr++; lastBase=base; }
+            irouggr[nroug]=ngr;
             NFA++;
-            ir.push_back(ir[NFA-1]);// same refractive index of the previous fase
-            d.push_back(3.*ru[ims]);//first half rough layer
+            // The upper half is made of layer ims-1, which normally is the previous phase.
+            // Not when that layer was skipped because all its thickness went into this
+            // interface (ds=0, D=3*sigma): the upper half is then all that is left of it,
+            // and taking the phase above it would swap its material for another one. A layer
+            // with D=0, on the other hand, does not exist and supplies nothing.
+            if(iSkipped==ims-1 && ims>1 && stack.layers[ims-2].thickness.value>0.){
+                ivnk=stack.layers[ims-2].materialIndex;
+                ir.push_back(complex<double>(VNK[ivnk][1],-VNK[ivnk][2]));
+                own.push_back(ims-1);
+            }
+            else{
+                ir.push_back(ir[NFA-1]);// same refractive index of the previous fase
+                own.push_back(own[NFA-1]);
+            }
+            d.push_back(irougUp[nroug]*3.*ru[ims]);//first half rough layer
             NFA++;
             irougfa[nroug]=NFA;//NFA assigned to the new layer
             irougms[nroug]=ims;//index of the concerning model-layer
             ivnk=stack.layers[ims-1].materialIndex;
             ir.push_back(complex<double>(VNK[ivnk][1],-VNK[ivnk][2]));
-            d.push_back(3.*ru[ims]);//second half rough thickness
+            d.push_back(irougDw[nroug]*3.*ru[ims]);//second half rough thickness
+            own.push_back(ims);
             if(ims==ifst+ncoe){
                 iDWroug++;
                 continue;
@@ -10984,8 +12512,9 @@ void ksemawc::BUILDER(int iwl,int ikind,int ifst,int ncoe, std::complex<double> 
                     zz=1.+dz/2.-real(i)*dz;
                     ir.push_back(complex<double>(ApN*zz*zz+BpN*zz+CpN,-(ApK*zz*zz+BpK*zz+CpK)));
                     d.push_back(dz*ds[ims]);
+                    own.push_back(ims);
                 }
-                if(ru[ims]>0.)//roughness
+                if(ru[ims]>RUG_MIN)//roughness
                     ir[NFA-nino]=ir[NFA-nino+1];//nk for roughness
                 if(dsnu[ims]>0.){//nonuniform thickness
                     Nnouni++;
@@ -10999,6 +12528,7 @@ void ksemawc::BUILDER(int iwl,int ikind,int ifst,int ncoe, std::complex<double> 
                 ivnk=stack.layers[ims-1].materialIndex;
                 ir.push_back(complex<double>(VNK[ivnk][1],-VNK[ivnk][2]));
                 d.push_back(ds[ims]);
+                own.push_back(ims);
                 if(dsnu[ims]>0.){//nonuniform thickness
                     Nnouni++;
                     nu[Nnouni][0]=ims;//N layer
@@ -11013,10 +12543,13 @@ void ksemawc::BUILDER(int iwl,int ikind,int ifst,int ncoe, std::complex<double> 
     }
     // substrate
     NFA=NFA+1;
-    if(ims<=imax)
+    own.push_back(ims<=imax ? ims : 0);
+    if(roughBulk){
+        ivnk=stack.layers[ifst-1].materialIndex;
+        own[NFA]=ifst;
+    }
+    else if(ims<=imax)
         ivnk=stack.layers[ims-1].materialIndex;
-    else if(imax==1 && nint(al[1])==1)
-        ivnk=stack.layers[imax-1].materialIndex;
     else{ //without substrate: the exit medium closes the stack
         ivnk=CNK_OUT_SF;
     }
@@ -11025,17 +12558,23 @@ void ksemawc::BUILDER(int iwl,int ikind,int ifst,int ncoe, std::complex<double> 
     // if(iwl==iwl2print)
     //     qDebug("BUILDER: wl=%f ds[%d]=%f ivnk=%d NFA=%d ir[%d][1]=%f+i*%f",wl,ims,ds[ims],ivnk,NFA,NFA,real(ir[NFA]),imag(ir[NFA]));
 
-    //VOSI & freCoeff initialization for d-nonuniform averaging
+    //VOSI initialization for d-nonuniform averaging
     for(int i=0;i<6;i++){
-        for(int k=0;k<3;k++){
+        for(int k=0;k<3;k++)
             vosi[i][k]=0.;
-            if(k<2)
-                freCoeff[i][k]=complex<double>(0.,0.);
-        }
+    }
+    if(layerAbs.on){
+        layerAbs.s.assign(imax+2,0.);
+        layerAbs.p.assign(imax+2,0.);
+        layerAbs.s1.assign(imax+2,0.);
+        layerAbs.p1.assign(imax+2,0.);
+        layerAbs.Rs=layerAbs.Rp=layerAbs.R1s=layerAbs.R1p=0.;
+        layerAbs.Ts=layerAbs.Tp=layerAbs.T1s=layerAbs.T1p=0.;
     }
     int M=2*N+1;//effective discretization of rough-layer thickness & Niteration for d-nonuniform
     int Nit2=pow(M,Nnouni);
     double Dit2=static_cast<double>(Nit2);
+    double cosDel=0.,sinDel=0.;//DELTA is averaged on the d-nonuniform combinations through cos and sin
     for(int it2=0;it2<Nit2;it2++){//iteration over combinations of d-nonuniform
         for(int Jnu=0;Jnu<Nnouni;Jnu++){
             if(Jnu+1<Nnouni)
@@ -11068,34 +12607,30 @@ void ksemawc::BUILDER(int iwl,int ikind,int ifst,int ncoe, std::complex<double> 
         Tp=0.;
         As=0.;
         Ap=0.;
-        Ps=0.;
-        Pp=0.;
-        Bs=complex<double>(.0,.0);
-        Cs=complex<double>(.0,.0);
-        Bp=complex<double>(.0,.0);
-        Cp=complex<double>(.0,.0);
-        denoS=complex<double>(.0,.0);
-        denoP=complex<double>(.0,.0);
-        DELTA=0.;
-        PSI=0.;
 
-        for(int it=0;it<pow(M,nroug);it++){//iteration over roughness combinations
+        double raGr[NLB]={};//one thickness realisation per corrugation, shared by its interfaces
+        for(int it=0;it<pow(M,ngr);it++){//iteration over roughness combinations
             double wtot=1.;
-            for(int j=0;j<nroug;j++){//index assignation to each rough layer and each nonuniform thickness
-                if(j+1<nroug)
-                    iv[j]=static_cast<int>(it/pow(M,nroug-j-1));
+            for(int g=0;g<ngr;g++){//index assignation to each corrugation
+                if(g+1<ngr)
+                    iv[g]=static_cast<int>(it/pow(M,ngr-g-1));
                 else{
                     if(it>0)
-                        iv[j]++;
+                        iv[g]++;
                 }
-                if(iv[j]+1>M)
-                    iv[j]=iv[j]-M*static_cast<int>(iv[j]/M);
-                ra=pow(-1.,iv[j])*dx[N][static_cast<int>((iv[j]+1)/2.+1)];//normalized thickness variation
-                wtot=wtot*w[N][static_cast<int>((iv[j]+1)/2.+1)];         //cumulative weight
-                d[irougfa[j+1]-1]=(3.+ra)*ru[irougms[j+1]];   //thickness first half rough layer
-                d[irougfa[j+1]]=(3.-ra)*ru[irougms[j+1]];//thickness seconf half rough layer
+                if(iv[g]+1>M)
+                    iv[g]=iv[g]-M*static_cast<int>(iv[g]/M);
+                raGr[g+1]=pow(-1.,iv[g])*dx[N][static_cast<int>((iv[g]+1)/2.+1)];//normalized thickness variation
+                wtot=wtot*w[N][static_cast<int>((iv[g]+1)/2.+1)];                 //cumulative weight
+            }
+            for(int j=1;j<=nroug;j++){//every interface of a chain rides the same ra
+                ra=raGr[irouggr[j]];
+                d[irougfa[j]-1]=irougUp[j]*(3.+ra)*ru[irougms[j]];//thickness first half rough layer
+                d[irougfa[j]]  =irougDw[j]*(3.-ra)*ru[irougms[j]];//thickness second half rough layer
             }
             CALFRE(NFA,wl,pq,ir,d,out);
+            if(layerAbs.on)
+                addLayerAbsorption(NFA,wl,pq,ir,d,own,out,wtot/Dit2);
             iw=0;
             tauS=tauS+out[1][1]*wtot;
             rhoS=rhoS+out[2][1]*wtot;
@@ -11111,27 +12646,13 @@ void ksemawc::BUILDER(int iwl,int ikind,int ifst,int ncoe, std::complex<double> 
             Rp=Rp+real(out[5][2])*wtot;
             R1p=R1p+real(out[6][2])*wtot;
             Ap=Ap+real(out[7][2])*wtot;
-            Bs=Bs+out[0][0]*wtot;
-            Cs=Cs+out[1][0]*wtot;
-            Bp=Bp+out[2][0]*wtot;
-            Cp=Cp+out[3][0]*wtot;
-            Ps=Ps+real(out[0][1])*wtot;
-            Pp=Pp+real(out[0][2])*wtot;
-            PSI=PSI+atan(std::abs(rhoP/rhoS))/deg2rad*wtot;
-            DELTA=DELTA+arg(rhoP/rhoS)/deg2rad*wtot;
         }
-        //save Fresnell coefficients
-        freCoeff[0][0]=freCoeff[0][0]+Ps/Dit2;//Poynting s-pol
-        freCoeff[0][1]=freCoeff[0][1]+Pp/Dit2;//Poynting p-pol
-        freCoeff[1][0]=freCoeff[1][0]+rhoS/Dit2;
-        freCoeff[1][1]=freCoeff[1][1]+rhoP/Dit2;
-        freCoeff[2][0]=freCoeff[2][0]+rhopS/Dit2;
-        freCoeff[2][1]=freCoeff[2][1]+rhopP/Dit2;
-        freCoeff[3][0]=freCoeff[3][0]+ir[NFA]/Dit2;
-        freCoeff[4][0]=freCoeff[4][0]+Bs/Dit2;
-        freCoeff[4][1]=freCoeff[4][1]+Cs/Dit2;
-        freCoeff[5][0]=freCoeff[5][0]+Bp/Dit2;
-        freCoeff[5][1]=freCoeff[5][1]+Cp/Dit2;
+        if(layerAbs.on){//T and T1 are summed by addLayerAbsorption
+            layerAbs.Rs=layerAbs.Rs+Rs/Dit2;
+            layerAbs.Rp=layerAbs.Rp+Rp/Dit2;
+            layerAbs.R1s=layerAbs.R1s+R1s/Dit2;
+            layerAbs.R1p=layerAbs.R1p+R1p/Dit2;
+        }
 
         //save to VOSI
         if(nint(par[54][2])==0){ //specular SF measurements
@@ -11159,11 +12680,34 @@ void ksemawc::BUILDER(int iwl,int ikind,int ifst,int ncoe, std::complex<double> 
         }
         vosi[4][1]=vosi[4][1]+As/Dit2;
         vosi[4][2]=vosi[4][2]+Ap/Dit2;
-        // vosi[5][1]=vosi[5][1]+atan(std::abs(rhoP/rhoS))/deg2rad/Dit2;//PSI
-        // vosi[5][2]=vosi[5][2]+arg(rhoP/rhoS)/deg2rad/Dit2;//DELTA
-        vosi[5][1]=vosi[5][1]+PSI/Dit2;//PSI
-        vosi[5][2]=vosi[5][2]+DELTA/Dit2;//DELTA
+        // PSI and DELTA come from the coefficients averaged on the roughness: the ellipsometer
+        // reads the specular beam, the same coherent average of the specular R and T above. They
+        // must stay out of the loop on the realisations, where rhoS and rhoP are partial sums.
+        vosi[5][1]=vosi[5][1]+atan(std::abs(rhoP/rhoS))/deg2rad/Dit2;//PSI
+        // DELTA of each combination of thickness, with the same weight as PSI. Its arithmetic mean
+        // would jump where a DELTA crosses +-180 degrees: the mean of cos and sin does not.
+        // The sign is the convention of the ellipsometers, and of their files: 180 degrees on a transparent or
+        // weakly absorbing bulk below the Brewster angle. Here rho_p has the sign of rho_s at normal
+        // incidence, so arg(rhoP/rhoS) is 180 degrees away.
+        double del=arg(-rhoP/rhoS);
+        cosDel=cosDel+cos(del)/Dit2;
+        sinDel=sinDel+sin(del)/Dit2;
     }
+    vosi[5][2]=atan2(sinDel,cosDel)/deg2rad;//DELTA
+}
+
+
+// mu=sqrt(n^2-pq) of a semi-infinite medium, or of the phase that ends a stack: the root of the
+// wave that leaves the stack, Im(mu)<0 with n-ik. The principal root is that one whenever n^2-pq
+// has an imaginary part. A lossless medium beyond its critical angle has n^2-pq real and negative,
+// and the principal root follows the sign of its zero imaginary part: -0 gives the decaying wave,
+// +0 the growing one, and +0 comes from a k=-0.0 (the EMA can give it) or from the sign of the
+// zero in pq. The branch is set here, the same in both cases. A phase between two others needs
+// none of this: its matrix is even in mu.
+static inline complex<double> muDecay(complex<double> z){
+    if(imag(z)==0. && real(z)<0.)
+        return complex<double>(0.,-sqrt(-real(z)));
+    return sqrt(z);
 }
 
 
@@ -11236,10 +12780,10 @@ void CALFRE(int NFAin,double wl,complex<double> pq,const std::vector<std::comple
         PC[2][2]=a21*b12+a22*b22;
     }
     NQ=IR[NFA]*IR[NFA];
-    MUS=sqrt(NQ-pq);
+    MUS=muDecay(NQ-pq);
     MUP=NQ/MUS;
     nq1=IR[1]*IR[1];
-    mus1=sqrt(nq1-pq);
+    mus1=muDecay(nq1-pq);
     mup1=nq1/mus1;
     //if(nint(wl)==2500)
     //    qDebug("CALFRE: wl=%f IR[%d]=%f+i*%f mus1=%f+i%f mup1=%f+i*%f",wl,NFA,real(IR[NFA]),imag(IR[NFA]),real(mus1),imag(mus1),real(mup1),imag(mup1));
@@ -11260,9 +12804,11 @@ void CALFRE(int NFAin,double wl,complex<double> pq,const std::vector<std::comple
     double R1s=pow(std::abs(rhopS),2.);
     double Ts=real(MUS)/real(mus1)*pow(std::abs(tauS),2.);
     double As=4.*real(mus1)*real(B*conj(C)-MUS)/pow(std::abs(deno),2.);
-    out[0][0]=B;
-    out[1][0]=C;
-    out[0][1]=real(B*conj(C));//Poynting vector s-pol
+    // B, C, the Poynting vector and out[8] (PSI, DELTA) are read by nobody: BUILDER takes PSI and
+    // DELTA from the averaged rhoP/rhoS
+    //out[0][0]=B;
+    //out[1][0]=C;
+    //out[0][1]=real(B*conj(C));//Poynting vector s-pol
 
 //  polarization-p
     B=PC[1][1]+PC[1][2]*MUP;
@@ -11279,13 +12825,13 @@ void CALFRE(int NFAin,double wl,complex<double> pq,const std::vector<std::comple
     double R1p=pow(std::abs(rhopP),2.);
     double Tp=real(MUP)/real(mup1)*pow(std::abs(tauP),2.);
     double Ap=4.*real(mup1)*real(B*conj(C)-MUP)/pow(std::abs(deno),2.);
-    out[2][0]=B;
-    out[3][0]=C;
-    out[0][2]=real(B*conj(C));//Poynting vector p-pol
+    //out[2][0]=B;
+    //out[3][0]=C;
+    //out[0][2]=real(B*conj(C));//Poynting vector p-pol
 
     // PSI & DELTA
-    double PSI=atan(std::abs(rhoP/rhoS))/deg2rad;
-    double DEL=atan2(-imag(rhoP/rhoS),-real(rhoP/rhoS))/deg2rad;//periodicity 2*pig
+    //double PSI=atan(std::abs(rhoP/rhoS))/deg2rad;
+    //double DEL=atan2(-imag(rhoP/rhoS),-real(rhoP/rhoS))/deg2rad;//periodicity 2*pig
 
     // save to OUT
     out[1][1]=tauS;
@@ -11295,7 +12841,7 @@ void CALFRE(int NFAin,double wl,complex<double> pq,const std::vector<std::comple
     out[5][1]=Rs;
     out[6][1]=R1s;
     out[7][1]=As;
-    out[8][1]=PSI;
+    //out[8][1]=PSI;
     out[1][2]=tauP;
     out[2][2]=rhoP;
     out[3][2]=rhopP;
@@ -11303,7 +12849,7 @@ void CALFRE(int NFAin,double wl,complex<double> pq,const std::vector<std::comple
     out[5][2]=Rp;
     out[6][2]=R1p;
     out[7][2]=Ap;
-    out[8][2]=DEL;
+    //out[8][2]=DEL;
 
     if (NFA<NFAin) {
         out[1][1]=0.;
@@ -11312,7 +12858,655 @@ void CALFRE(int NFAin,double wl,complex<double> pq,const std::vector<std::comple
         out[1][2]=0.;
         out[4][2]=0.;
         out[7][2]=1.-Rp;
+        // rho1 and R1 above describe the truncated stack, seen from inside the opaque phase. They
+        // belong to the light coming from the output medium: from that side the stack ends at
+        // the LAST opaque phase, which can be another one, and what is in front of it is unseen.
+        int NBK=NFAin-1;
+        while(NBK>NFA && std::abs(imag(2.*PIG*d[NBK]*sqrt(IR[NBK]*IR[NBK]-pq)/wl))<=ABSmax)
+            NBK--;
+        for(int pol=1;pol<=2;pol++){
+            auto mu=[&](int I,bool medium){//medium: the two phases that end this stack
+                complex<double> nq=IR[I]*IR[I],ms=medium ? muDecay(nq-pq) : sqrt(nq-pq);
+                return (pol==1) ? ms : nq/ms;
+            };
+            complex<double> m11(1.,0.),m12(0.,0.),m21(0.,0.),m22(1.,0.);
+            for(int I=NFAin-1;I>NBK;I--){
+                complex<double> mi=mu(I,false),ph=2.*PIG*d[I]*sqrt(IR[I]*IR[I]-pq)/wl;
+                complex<double> c=cos(ph),s=sin(ph)*CI;
+                complex<double> n11=m11*c+m12*s*mi,n12=m11*s/mi+m12*c;
+                complex<double> n21=m21*c+m22*s*mi,n22=m21*s/mi+m22*c;
+                m11=n11; m12=n12; m21=n21; m22=n22;
+            }
+            complex<double> muEnd=mu(NBK,true),muOut=mu(NFAin,true);
+            complex<double> Bk=m11+m12*muEnd,Ck=m21+m22*muEnd;
+            complex<double> rho1=(muOut*Bk-Ck)/(muOut*Bk+Ck);
+            out[3][pol]=rho1;
+            out[6][pol]=pow(std::abs(rho1),2.);
+        }
     }
+}
+
+
+// One direction of one realisation: the fields are propagated up from the last phase to get the
+// net flux at the top of every phase. What a phase loses is absorbed in it, and it is scaled on
+// the light entering this very realisation (R is the reflectance CALFRE gave for it): comparing
+// fluxes averaged at unit field in the last phase would not do, since that field corresponds to
+// a different incident light in each realisation. A phase that absorbs everything ends the
+// stack, as in CALFRE, and keeps all it receives; otherwise the light reaching the last phase is
+// transmitted, and added to T.
+static void phaseFluxes(int NFAin,double wl,complex<double> pq,const std::vector<std::complex<double>>& IR,
+                        const std::vector<double>& d,const std::vector<int>& owner,int pol,double R,
+                        double weight,std::vector<double>& A,double& T){
+    int NFA=NFAin;
+    for(int I=2;I<=NFAin-1;I++){
+        if(std::abs(imag(2.*PIG*d[I]*sqrt(IR[I]*IR[I]-pq)/wl))>ABSmax){
+            NFA=I;
+            break;
+        }
+    }
+    auto mu=[&](int I){
+        complex<double> NQ=IR[I]*IR[I],MUS=sqrt(NQ-pq);
+        return (pol==0) ? MUS : NQ/MUS;
+    };
+    const complex<double> CI(0.,1.);
+    std::vector<double> flux(NFA+1);
+    const complex<double> NQe=IR[NFA]*IR[NFA],MUe=muDecay(NQe-pq);//the wave leaving the stack
+    complex<double> E(1.,0.),H=(pol==0) ? MUe : NQe/MUe;
+    flux[NFA]=real(E*conj(H));
+    for(int I=NFA-1;I>=2;I--){
+        complex<double> MU=mu(I),DELTA=2.*PIG*d[I]*sqrt(IR[I]*IR[I]-pq)/wl;
+        complex<double> C=cos(DELTA),S=sin(DELTA)*CI;
+        complex<double> Eup=C*E+S/MU*H;
+        H=S*MU*E+C*H;
+        E=Eup;
+        flux[I]=real(E*conj(H));
+    }
+    if(flux[2]<=0.)
+        return;//nothing enters: total reflection
+    double scale=weight*(1.-R)/flux[2];
+    for(int I=2;I<NFA;I++)
+        A[owner[I]]+=(flux[I]-flux[I+1])*scale;
+    if(NFA<NFAin)
+        A[owner[NFA]]+=flux[NFA]*scale;
+    else
+        T+=flux[NFA]*scale;
+}
+
+
+void addLayerAbsorption(int NFAin,double wl,complex<double> pq,const std::vector<std::complex<double>>& IR,
+                        const std::vector<double>& d,const std::vector<int>& owner,const complex<double> out[10][3],double weight){
+    // One realisation of a coherent stack, already solved by CALFRE (out), with the light coming
+    // from above and, reversing the phases, from the medium that closes it: a group between two
+    // bulks receives both, the second from the light the bulk below sends back.
+    phaseFluxes(NFAin,wl,pq,IR,d,owner,0,real(out[5][1]),weight,layerAbs.s,layerAbs.Ts);
+    phaseFluxes(NFAin,wl,pq,IR,d,owner,1,real(out[5][2]),weight,layerAbs.p,layerAbs.Tp);
+    std::vector<std::complex<double>> IRr(NFAin+1);
+    std::vector<double> dr(NFAin+1);
+    std::vector<int> ownr(NFAin+1);
+    for(int I=1;I<=NFAin;I++){
+        IRr[I]=IR[NFAin+1-I];
+        dr[I]=d[NFAin+1-I];
+        ownr[I]=owner[NFAin+1-I];
+    }
+    phaseFluxes(NFAin,wl,pq,IRr,dr,ownr,0,real(out[6][1]),weight,layerAbs.s1,layerAbs.T1s);
+    phaseFluxes(NFAin,wl,pq,IRr,dr,ownr,1,real(out[6][2]),weight,layerAbs.p1,layerAbs.T1p);
+}
+
+
+// Forces the k of some rows of cnk[] while it lives, n staying what COSVNK gives, and puts the
+// rows back as they were when it goes out of scope.
+class ForcedK {
+public:
+    ForcedK() = default;
+    ForcedK(const ForcedK&) = delete;
+    ForcedK& operator=(const ForcedK&) = delete;
+    void force(int J,double k){
+        saved.push_back({J,cnk[J]});
+        const int f=nint(cnk[J].forceMode);
+        cnk[J].forceMode=(f==1 || f==3) ? 3. : 2.;//a forced n stays forced
+        cnk[J].kForced=k;
+    }
+    ~ForcedK(){
+        for(auto it=saved.rbegin();it!=saved.rend();++it)
+            cnk[it->first]=it->second;
+    }
+private:
+    std::vector<std::pair<int,MaterialCNK>> saved;
+};
+
+
+// Makes every row of cnk[] a constant while it lives, with the n and k COSVNK gave in VNK (forced
+// values included, the sign of a zero too), and puts the rows back when it goes out of scope.
+// BUILDER calls COSVNK at each angle: at one wavelength it would compute the same oscillators again
+// each time, which is most of its cost.
+class FrozenNK {
+public:
+    explicit FrozenNK(const double VNK[][3]){
+        saved.reserve(N_CNK_MAX);
+        for(int J=1;J<=N_CNK_MAX;J++){
+            saved.push_back(cnk[J]);
+            cnk[J].forceMode=0.;
+            cnk[J].nSrc=0.;
+            cnk[J].emaSrc=-1.;
+            cnk[J].nConst=VNK[J][1];
+            cnk[J].kConst=VNK[J][2];
+        }
+    }
+    FrozenNK(const FrozenNK&) = delete;
+    FrozenNK& operator=(const FrozenNK&) = delete;
+    ~FrozenNK(){
+        for(int J=N_CNK_MAX;J>=1;J--)
+            cnk[J]=saved[J-1];
+    }
+private:
+    std::vector<MaterialCNK> saved;
+};
+
+
+// The absorptance of every layer for a plane wave coming from the input medium and for one coming
+// from the exit medium, at the wavelength iwl and at each u = n_m*sin(theta_m), the component of
+// the wave vector along the layers (in units of 2*pi/lambda) that the whole stack shares. By
+// reciprocity it is also what each layer emits towards that medium, in the same direction and
+// polarization. BUILDER solves the whole stack as one coherent group with pq = u^2, and
+// addLayerAbsorption gives the light from above and, reversing the phases, from below: roughness
+// and non-uniformity are averaged on their realisations, and inhomogeneous films split into
+// sub-layers, as in PlotAbsEL. A layer that ABSmax makes the last phase keeps what enters it,
+// which is nothing if it does not absorb. The two media are taken lossless (k = 0)
+// for the time of the call, since a wave coming from a medium that absorbs has no definite flux.
+// A bulk layer would cut the stack into parts combined by irradiances, which this function does
+// not do: with one, or with no layer, it returns an empty vector. It reads neither par[6][1] nor
+// SaveSetting: the caller gives the model as it is.
+std::vector<LayerAbsBothSides> ksemawc::absorptanceBothSides(int iwl,const std::vector<double>& u){
+    std::vector<LayerAbsBothSides> res;
+    const int Nlayers=stack.nLayers();
+    if(Nlayers<1)
+        return res;
+    for(const Layer& l : stack.layers)
+        if(l.type==0)
+            return res;
+    ForcedK lossless;
+    lossless.force(CNK_IN_SF,0.);
+    lossless.force(CNK_OUT_SF,0.);
+    double VNK[N_CNK_HARD_MAX+1][3]={};
+    COSVNK(VNK,iwl);
+    const double nMedium[2]={VNK[CNK_IN_SF][1],VNK[CNK_OUT_SF][1]};
+    FrozenNK frozen(VNK);
+    const bool wasOn=layerAbs.on;
+    layerAbs.on=true;
+    double vosi[6][3];
+    res.resize(u.size());
+    for(size_t q=0;q<u.size();q++){
+        BUILDER(iwl,1,1,Nlayers,complex<double>(u[q]*u[q],0.),vosi);
+        LayerAbsBothSides& r=res[q];
+        const double* R[2][2]={{&layerAbs.Rs,&layerAbs.Rp},{&layerAbs.R1s,&layerAbs.R1p}};
+        const double* T[2][2]={{&layerAbs.Ts,&layerAbs.Tp},{&layerAbs.T1s,&layerAbs.T1p}};
+        const std::vector<double>* A[2][2]={{&layerAbs.s,&layerAbs.p},{&layerAbs.s1,&layerAbs.p1}};
+        for(int side=0;side<2;side++){
+            r.valid[side]=u[q]>=0. && u[q]<nMedium[side];
+            for(int pol=0;pol<2;pol++){
+                if(r.valid[side]){
+                    r.R[side][pol]=*R[side][pol];
+                    r.T[side][pol]=*T[side][pol];
+                    r.A[side][pol]=*A[side][pol];
+                }
+                else
+                    r.A[side][pol].assign(Nlayers+2,0.);
+            }
+        }
+    }
+    layerAbs.on=wasOn;
+    return res;
+}
+
+
+// Gauss-Kronrod 7-15 on [-1,1], from QUADPACK (qk15): the Kronrod nodes from the outermost to the
+// centre and their weights, then the weights of the 7-point Gauss rule, whose nodes are XGK15[1],
+// XGK15[3], XGK15[5] and the centre.
+static const double XGK15[8]={
+    0.991455371120812639206854697526329, 0.949107912342758524526189684047851,
+    0.864864423359769072789712788640926, 0.741531185599394439863864773280788,
+    0.586087235467691130294144845693013, 0.405845151377397166906606412076961,
+    0.207784955007898467600689403773245, 0.};
+static const double WGK15[8]={
+    0.022935322010529224963732008058970, 0.063092092629978553290700663189204,
+    0.104790010322250183839876322541518, 0.140653259715525918745189590510238,
+    0.169004726639267902826583426598550, 0.190350578064785409913256402421014,
+    0.204432940075298892414161999234649, 0.209482141084727828012999174891714};
+static const double WG7[4]={
+    0.129484966168869693270611432679082, 0.279705391489276667901467771423780,
+    0.381830050505118944950369775488975, 0.417959183673469387755102040816327};
+
+
+// The photons a layer emits into each medium, from its absorptance by reciprocity (Kirchhoff,
+// PROMPT_emissione_kirchhoff.md):
+//     phi_m(lambda) = pi phi_bb(lambda,T) exp(qV/kT) I_m,   I_m = sum_p int_0^n_m A_m(u,p) u du,
+//     phi_bb(lambda,T) = (2c/lambda^4)/(exp(hc/lambda kT)-1),
+// the black body per unit wavelength and solid angle, both polarizations, in vacuum: with A = 1,
+// I_m = n_m^2 and phi_m is the black body in the medium. qV enters as exp(qV/kT), the limit of
+// 1/(exp((E-qV)/kT)-1) for E-qV >> kT. A_m is absorptanceBothSides's, with the light coming from
+// the medium m, its k taken 0.
+// The integral over u is split where u is the n of a medium or of a layer. Where it is the n of a
+// medium A has a square-root kink, which a change of variable quadratic there removes; in each
+// piece an adaptive Gauss-Kronrod 7-15 halves the interval with the largest error until the error
+// is below tol times the integral, on each side. A rule with a fixed number of nodes is not enough:
+// below the gap the guided modes of the layer that leak into a medium of higher index make peaks of
+// A as narrow as 0.02 in u. The materials are frozen at each wavelength (FrozenNK), so that a u
+// point costs BUILDER alone.
+// The tail: below Ej the k of the material of the layer becomes k(Ej)(Ej/E)exp((E-Ej)/EU), that is
+// alpha = alpha(Ej)exp((E-Ej)/EU), n staying the model's, for the time of the call and in every
+// layer of that material. E = 1240/lambda(nm), the energy FDISP takes. Ej is the steepest point of
+// ln(alpha) among those with alpha between 1e3 and 3e4 /cm, searched every meV with FDISP when the
+// material is a model of oscillators alone, on ms.lambda otherwise, with the slope fitted on about
+// EU of energy. A tail is refused with EU >= kT: the emission would not decrease below the gap.
+// J0_m = q int phi_m dlambda at V = 0, by trapezoids on ms.lambda, J_m = J0_m exp(qV/kT). The
+// warnings say where the result depends on the grid or on the integration.
+EmissionResult ksemawc::emissionSpectrum(const EmissionSettings& s){
+    EmissionResult res;
+    const double hPl=6.62607015e-34,cL=299792458.,kB=1.380649e-23,qE=1.602176634e-19;
+    const double kT=kB*s.T/qE;// eV
+    const int Nlayers=stack.nLayers();
+    auto fail=[&](const QString& why){
+        res.error=why;
+        qDebug()<<"emissionSpectrum:"<<why;
+        return res;
+    };
+    if(Nlayers<1)
+        return fail("there is no layer");
+    for(int j=1;j<=Nlayers;j++)
+        if(stack.layers[j-1].type==0)
+            return fail(QString("layer %1 is a bulk, which the emission does not treat: make the medium of the bulk the exit medium").arg(j));
+    if(s.layer<1 || s.layer>Nlayers)
+        return fail(QString("layer %1 is not in the stack (1-%2)").arg(s.layer).arg(Nlayers));
+    if(!(s.T>0.) || !(s.tol>0.) || s.maxU<15 || NeV<2 || (!s.angLambda.empty() && s.angN<1))
+        return fail("T and the tolerance must be positive, the u points at least 15 (1 for the angular output), "
+                    "the wavelengths at least 2");
+    if(s.EU<0. || (s.EU>0. && s.EU>=kT))
+        return fail(QString("E_U = %1 meV is not below kT = %2 meV: the emission would not decrease below the gap").arg(s.EU*1e3).arg(kT*1e3));
+    const int Jm=stack.layers[s.layer-1].materialIndex;
+    auto alphaOf=[](double k,double E){ return 4.*PIG*k*E/1240.e-7; };// cm^-1, lambda = 1240/E nm
+
+    // the model as it is: k of the media, and n,k of the material of the layer, on ms.lambda
+    std::vector<double> kMod(NeV),EM(NeV),kMed[2]={std::vector<double>(NeV),std::vector<double>(NeV)};
+    for(int i=1;i<=NeV;i++){
+        double VNK[N_CNK_HARD_MAX+1][3]={};
+        COSVNK(VNK,i);
+        kMod[i-1]=VNK[Jm][2];
+        EM[i-1]=1240./ms.lambda[i-1];
+        kMed[0][i-1]=VNK[CNK_IN_SF][2];
+        kMed[1][i-1]=VNK[CNK_OUT_SF][2];
+    }
+    std::vector<int> ord(NeV);// the wavelengths from the blue to the red
+    for(int i=0;i<NeV;i++) ord[i]=i;
+    std::sort(ord.begin(),ord.end(),[&](int a,int b){ return ms.lambda[a]<ms.lambda[b]; });
+    // the angular output: at the wavelength of the grid nearest to each asked, once
+    std::vector<bool> angAt(NeV,false);
+    for(double wa : s.angLambda){
+        if(!(wa>=ms.lambda[ord.front()] && wa<=ms.lambda[ord.back()])){
+            res.warnings.push_back(QString("%1 nm is out of the grid, %2-%3 nm: no angular output there")
+                                   .arg(wa).arg(ms.lambda[ord.front()]).arg(ms.lambda[ord.back()]));
+            continue;
+        }
+        int best=0;
+        for(int i=1;i<NeV;i++)
+            if(std::abs(ms.lambda[i]-wa)<std::abs(ms.lambda[best]-wa)) best=i;
+        angAt[best]=true;
+    }
+
+    // the join of the tail
+    if(s.EU>0.){
+        const int src=nint(cnk[Jm].nSrc);
+        res.tail=true;
+        const int fm=nint(cnk[Jm].forceMode);//a forced n leaves the k of the model
+        res.EjFine=src>=1 && src<=7 && nint(cnk[Jm].emaSrc)<0 && (fm==0 || fm==1);
+        double Ej=0.,kj=0.,slope=-1.;
+        if(res.EjFine){
+            auto lnAlpha=[&](double E){
+                const double k=FDISP(src,E).sqk;
+                return k>0. ? log(alphaOf(k,E)) : -INFINITY;
+            };
+            auto slopeAt=[&](double E){ return (lnAlpha(E+5.e-4)-lnAlpha(E-5.e-4))/1.e-3; };
+            if(s.Ej>0.){
+                Ej=s.Ej;
+                slope=slopeAt(Ej);
+            }
+            else{
+                const double Ehi=EM[ord.front()],Elo=EM[ord.back()];
+                for(int q=0;Ehi-q*1.e-3>=Elo;q++){
+                    const double E=Ehi-q*1.e-3,k=FDISP(src,E).sqk;
+                    if(!(k>0.)) continue;
+                    const double a=alphaOf(k,E);
+                    if(a<1.e3 || a>3.e4) continue;
+                    const double sl=slopeAt(E);
+                    if(sl>slope){
+                        slope=sl;
+                        Ej=E;
+                    }
+                }
+            }
+            if(Ej>0.)
+                kj=FDISP(src,Ej).sqk;
+        }
+        else{
+            // on ms.lambda, from the red to the blue (energy increasing): the slope of ln(alpha)
+            // fitted by least squares on the two neighbours and every point within EU/2
+            std::vector<double> E(NeV),y(NeV);
+            for(int p=0;p<NeV;p++){
+                const int i=ord[NeV-1-p];
+                E[p]=EM[i];
+                y[p]=kMod[i]>0. ? log(alphaOf(kMod[i],EM[i])) : -INFINITY;
+            }
+            auto fitSlope=[&](int p){
+                double sx=0.,sy=0.,sxx=0.,sxy=0.;
+                int n=0;
+                for(int q=0;q<NeV;q++){
+                    if(!(std::abs(q-p)<=1 || std::abs(E[q]-E[p])<=s.EU/2.) || !std::isfinite(y[q]))
+                        continue;
+                    sx+=E[q]; sy+=y[q]; sxx+=E[q]*E[q]; sxy+=E[q]*y[q]; n++;
+                }
+                const double d=n*sxx-sx*sx;
+                return n>=2 && d>0. ? (n*sxy-sx*sy)/d : -1.;
+            };
+            if(s.Ej>0.){
+                for(int p=0;p+1<NeV;p++)
+                    if(E[p]<=s.Ej && s.Ej<=E[p+1] && std::isfinite(y[p]) && std::isfinite(y[p+1])){
+                        const double f=(s.Ej-E[p])/(E[p+1]-E[p]);
+                        Ej=s.Ej;
+                        kj=exp((1.-f)*y[p]+f*y[p+1])*1240.e-7/(4.*PIG*Ej);
+                        slope=fitSlope(f<.5 ? p : p+1);
+                        break;
+                    }
+            }
+            else
+                for(int p=0;p<NeV;p++){
+                    if(!std::isfinite(y[p]) || exp(y[p])<1.e3 || exp(y[p])>3.e4) continue;
+                    const double sl=fitSlope(p);
+                    if(sl>slope){
+                        slope=sl;
+                        Ej=E[p];
+                        kj=exp(y[p])*1240.e-7/(4.*PIG*Ej);
+                    }
+                }
+        }
+        if(!(Ej>0.) || !(kj>0.) || (!(s.Ej>0.) && !(slope>0.)))// the slope is the user's business at a given E_j
+            return fail(s.Ej>0. ? QString("the material of layer %1 has no k > 0 at E_j = %2 eV").arg(s.layer).arg(s.Ej)
+                                : QString("no point of the edge of the material of layer %1 has alpha between 1e3 and 3e4 /cm and "
+                                          "a rising slope: give E_j").arg(s.layer));
+        res.Ej=Ej;
+        res.kj=kj;
+        res.alphaj=alphaOf(kj,Ej);
+        res.slopej=slope;
+        qDebug("emissionSpectrum: tail with E_U=%g meV below E_j=%.4f eV (%s), alpha=%.3e /cm, "
+               "slope of the model %.1f /eV against %.1f /eV of the tail",
+               s.EU*1e3,Ej,res.EjFine ? "FDISP every meV" : "on the grid",res.alphaj,slope,1./s.EU);
+    }
+
+    // the integrals over u at each wavelength
+    res.lambda.assign(ms.lambda.begin(),ms.lambda.begin()+NeV);
+    for(int m=0;m<2;m++){
+        res.I[m].assign(NeV,0.);
+        res.Ierr[m].assign(NeV,0.);
+        res.phi[m].assign(NeV,0.);
+    }
+    res.nu.assign(NeV,0);
+    std::vector<double> bb(NeV);// pi phi_bb, photons s^-1 cm^-2 nm^-1
+    std::vector<bool> resolved(NeV,false);// where the error of I is relative, not the floor
+    int capped=0,nonFinite=0;
+    struct Seg { double a,b; bool sa,sb; };
+    struct Piece { int seg; double t0,t1,I[2],E[2]; };
+    for(int iwl=1;iwl<=NeV;iwl++){
+        const double wl=ms.lambda[iwl-1];
+        ForcedK forced;
+        forced.force(CNK_IN_SF,0.);
+        forced.force(CNK_OUT_SF,0.);
+        if(res.tail && EM[iwl-1]<res.Ej)
+            forced.force(Jm,res.kj*(res.Ej/EM[iwl-1])*exp((EM[iwl-1]-res.Ej)/s.EU));
+        double VNK[N_CNK_HARD_MAX+1][3]={};
+        COSVNK(VNK,iwl);
+        FrozenNK frozen(VNK);
+        const double nM[2]={VNK[CNK_IN_SF][1],VNK[CNK_OUT_SF][1]};
+        if(!(nM[0]>0.) || !(nM[1]>0.))
+            return fail(QString("a medium has n <= 0 at %1 nm").arg(wl));
+        const double top=std::max(nM[0],nM[1]);
+        std::vector<double> bp={0.,nM[0],nM[1]};
+        for(const Layer& l : stack.layers){
+            const double n=VNK[l.materialIndex][1];
+            if(n>0. && n<top)
+                bp.push_back(n);
+        }
+        std::sort(bp.begin(),bp.end());
+        bp.erase(std::unique(bp.begin(),bp.end(),[&](double x,double y){ return y-x<=1.e-12*top; }),bp.end());
+        auto isMedium=[&](double x){ return x>0. && (std::abs(x-nM[0])<=1.e-12*top || std::abs(x-nM[1])<=1.e-12*top); };
+        std::vector<Seg> segs;
+        for(size_t q=0;q+1<bp.size();q++)
+            segs.push_back({bp[q],bp[q+1],isMedium(bp[q]),isMedium(bp[q+1])});
+        // u at t in [0,1] of a piece, and du/dt: quadratic at an end that is the n of a medium
+        auto mapU=[](const Seg& g,double t,double& du){
+            const double L=g.b-g.a;
+            if(g.sa && g.sb){
+                const double sn=sin(PIG*t/2.);
+                du=L*PIG/2.*sin(PIG*t);
+                return g.a+L*sn*sn;
+            }
+            if(g.sa){
+                du=2.*L*t;
+                return g.a+L*t*t;
+            }
+            if(g.sb){
+                du=2.*L*(1.-t);
+                return g.b-L*(1.-t)*(1.-t);
+            }
+            du=L;
+            return g.a+L*t;
+        };
+        int used=0;
+        auto evaluate=[&](const std::vector<Piece*>& ps){
+            std::vector<double> u,jac;
+            for(Piece* p : ps){
+                const double c=(p->t0+p->t1)/2.,h=(p->t1-p->t0)/2.;
+                for(int j=0;j<15;j++){
+                    const double x=j<7 ? -XGK15[j] : XGK15[14-j];
+                    double du;
+                    u.push_back(mapU(segs[p->seg],c+h*x,du));
+                    jac.push_back(du*h);
+                }
+            }
+            const std::vector<LayerAbsBothSides> r=absorptanceBothSides(iwl,u);
+            used+=static_cast<int>(u.size());
+            for(size_t q=0;q<ps.size();q++)
+                for(int m=0;m<2;m++){
+                    double K=0.,G=0.;
+                    for(int j=0;j<15;j++){
+                        const LayerAbsBothSides& a=r[15*q+j];
+                        double f=a.valid[m] ? u[15*q+j]*(a.A[m][0][s.layer]+a.A[m][1][s.layer])*jac[15*q+j] : 0.;
+                        if(!std::isfinite(f)){
+                            nonFinite++;
+                            f=0.;
+                        }
+                        const int jj=j<7 ? j : 14-j;
+                        K+=WGK15[jj]*f;
+                        if(jj%2==1)
+                            G+=WG7[jj/2]*f;
+                    }
+                    ps[q]->I[m]=K;
+                    ps[q]->E[m]=std::abs(K-G);
+                }
+        };
+        std::vector<Piece> pieces;
+        for(size_t g=0;g<segs.size();g++)
+            pieces.push_back({static_cast<int>(g),0.,1.,{0.,0.},{0.,0.}});
+        {
+            std::vector<Piece*> all;
+            for(Piece& p : pieces) all.push_back(&p);
+            evaluate(all);
+        }
+        const double floorI[2]={1.e-15*nM[0]*nM[0],1.e-15*nM[1]*nM[1]};
+        double It[2],Et[2];
+        for(;;){
+            It[0]=It[1]=Et[0]=Et[1]=0.;
+            for(const Piece& p : pieces)
+                for(int m=0;m<2;m++){
+                    It[m]+=p.I[m];
+                    Et[m]+=p.E[m];
+                }
+            const double target[2]={s.tol*std::abs(It[0])+floorI[0],s.tol*std::abs(It[1])+floorI[1]};
+            if(Et[0]<=target[0] && Et[1]<=target[1])
+                break;
+            size_t w=0;
+            double worst=-1.;
+            for(size_t q=0;q<pieces.size();q++){
+                const double v=pieces[q].E[0]/target[0]+pieces[q].E[1]/target[1];
+                if(v>worst){
+                    worst=v;
+                    w=q;
+                }
+            }
+            if(used+30>s.maxU || pieces[w].t1-pieces[w].t0<1.e-13){
+                capped++;
+                break;
+            }
+            const double mid=(pieces[w].t0+pieces[w].t1)/2.;
+            Piece b=pieces[w];
+            b.t0=mid;
+            pieces[w].t1=mid;
+            pieces.push_back(b);
+            evaluate({&pieces[w],&pieces.back()});
+        }
+        const double lam=wl*1.e-9;
+        bb[iwl-1]=PIG*2.*cL/pow(lam,4.)/expm1(hPl*cL/(lam*kB*s.T))*1.e-13;// m^-2 m^-1 -> cm^-2 nm^-1
+        for(int m=0;m<2;m++){
+            res.I[m][iwl-1]=It[m];
+            res.Ierr[m][iwl-1]=Et[m];
+            res.phi[m][iwl-1]=bb[iwl-1]*exp(s.V/kT)*It[m];
+            if(std::abs(It[m])*s.tol>floorI[m])// where the error is relative
+                res.worstIerr=std::max(res.worstIerr,Et[m]/std::abs(It[m]));
+        }
+        res.nu[iwl-1]=used;
+        resolved[iwl-1]=s.tol*(std::abs(It[0])+std::abs(It[1]))>floorI[0]+floorI[1];
+        if(angAt[iwl-1]){
+            // in the middle of equal steps: never at u = n of the medium, where no flux comes in
+            EmissionAngular g;
+            g.lambda=wl;
+            for(int m=0;m<2;m++){
+                g.nM[m]=nM[m];
+                g.u[m].resize(s.angN);
+                for(int q=0;q<s.angN;q++)
+                    g.u[m][q]=(q+.5)*nM[m]/s.angN;
+                std::vector<LayerAbsBothSides> r=absorptanceBothSides(iwl,g.u[m]);
+                // at u = n of a lossless layer, or of the other medium, the matrices give 0/0 though
+                // they are continuous in u: a point that falls there is taken 1e-9 below
+                for(int q=0;q<s.angN;q++)
+                    if(r[q].valid[m] && !(std::isfinite(r[q].A[m][0][s.layer]) && std::isfinite(r[q].A[m][1][s.layer]))){
+                        g.u[m][q]*=1.-1.e-9;
+                        r[q]=absorptanceBothSides(iwl,{g.u[m][q]})[0];
+                    }
+                for(int p=0;p<2;p++){
+                    g.A[m][p].resize(s.angN);
+                    g.dphi[m][p].resize(s.angN);
+                    for(int q=0;q<s.angN;q++){
+                        g.A[m][p][q]=r[q].valid[m] ? r[q].A[m][p][s.layer] : 0.;
+                        g.dphi[m][p][q]=bb[iwl-1]*exp(s.V/kT)*g.u[m][q]*g.A[m][p][q];
+                    }
+                }
+            }
+            res.ang.push_back(g);
+        }
+        if(s.progress && !s.progress(iwl,NeV)){// the guards of this wavelength put the materials back
+            res.stopped=true;
+            return fail("stopped");
+        }
+    }
+
+    // J0 by trapezoids, and by trapezoids on every other wavelength for the error of the grid
+    auto trapezoid=[&](const std::vector<double>& f,int stride){
+        double t=0.;
+        int p=0;
+        for(;p+stride<NeV;p+=stride)
+            t+=(f[ord[p]]+f[ord[p+stride]])/2.*(ms.lambda[ord[p+stride]]-ms.lambda[ord[p]]);
+        if(p<NeV-1)// what is left at the red end
+            t+=(f[ord[p]]+f[ord[NeV-1]])/2.*(ms.lambda[ord[NeV-1]]-ms.lambda[ord[p]]);
+        return t;
+    };
+    const QString medium[2]={"the input medium","the exit medium"};
+    double Epeak=0.;// the energy of the peak, for the warning on V
+    std::vector<bool> counts(NeV,false);// where the emission is above 1e-3 of its peak, on a side
+    for(int m=0;m<2;m++){
+        std::vector<double> f(NeV);
+        for(int i=0;i<NeV;i++)
+            f[i]=bb[i]*res.I[m][i];
+        const double t1=trapezoid(f,1),t2=trapezoid(f,2);
+        res.J0[m]=qE*t1;
+        res.J[m]=res.J0[m]*exp(s.V/kT);
+        res.J0gridErr[m]=t1>0. ? std::abs(t1-t2)/3./t1 : 0.;
+        if(!(t1>0.))
+            continue;
+        int pk=0;
+        for(int p=0;p<NeV;p++)
+            if(f[ord[p]]>f[ord[pk]]) pk=p;
+        const double fmax=f[ord[pk]];
+        for(int i=0;i<NeV;i++)
+            if(f[i]>1.e-3*fmax) counts[i]=true;
+        if(m==1 || Epeak==0.)
+            Epeak=EM[ord[pk]];
+        if(pk==0 || pk==NeV-1)
+            res.warnings.push_back(QString("the emission into %1 is largest at the %2 end of the grid, %3 nm")
+                                   .arg(medium[m]).arg(pk==0 ? "blue" : "red").arg(ms.lambda[ord[pk]]));
+        const double red=f[ord[NeV-1]]/fmax;
+        if(red>1.e-3)
+            res.warnings.push_back(QString("at the red end of the grid, %1 nm, the emission into %2 is %3 of its peak: "
+                                           "J0 depends on where the grid ends").arg(ms.lambda[ord[NeV-1]]).arg(medium[m]).arg(red,0,'g',3));
+        double step=0.;
+        for(int p=0;p+1<NeV;p++)
+            if(f[ord[p]]>1.e-3*fmax || f[ord[p+1]]>1.e-3*fmax)
+                step=std::max(step,ms.lambda[ord[p+1]]-ms.lambda[ord[p]]);
+        if(step>2.)
+            res.warnings.push_back(QString("steps of the grid up to %1 nm where the emission into %2 counts: "
+                                           "J0 has an error of about %3 from the grid").arg(step,0,'f',2).arg(medium[m])
+                                   .arg(res.J0gridErr[m],0,'g',2));
+    }
+    res.eta=res.J0[0]>0. ? res.J0[1]/res.J0[0] : 0.;
+    // the slope of ln(I) on the red side of the peak, where the emission is below 1% of it and I is
+    // known with its relative error: deeper, the floor of the integration leaves only noise
+    {
+        std::vector<double> f(NeV),Itot(NeV);
+        int pk=0;
+        for(int i=0;i<NeV;i++){
+            Itot[i]=res.I[0][i]+res.I[1][i];
+            f[i]=bb[i]*Itot[i];
+        }
+        for(int p=0;p<NeV;p++)
+            if(f[ord[p]]>f[ord[pk]]) pk=p;
+        res.tailSlopeMin=INFINITY;
+        for(int p=pk;p+1<NeV;p++){
+            const int a=ord[p],b=ord[p+1];
+            if(!(f[a]<1.e-2*f[ord[pk]]) || !resolved[a] || !resolved[b] || !(Itot[a]>0.) || !(Itot[b]>0.)) continue;
+            res.tailSlopeMin=std::min(res.tailSlopeMin,(log(Itot[a])-log(Itot[b]))/(EM[a]-EM[b]));
+        }
+        if(std::isfinite(res.tailSlopeMin) && res.tailSlopeMin<1./kT)
+            res.warnings.push_back(QString("below the peak the absorptance falls with a logarithmic slope down to %1 /eV, less than "
+                                           "1/kT = %2 /eV: the emission rises again towards the red")
+                                   .arg(res.tailSlopeMin,0,'f',1).arg(1./kT,0,'f',1));
+    }
+    if(capped)
+        res.warnings.push_back(QString("at %1 wavelengths the integral over u did not reach the tolerance within %2 points")
+                               .arg(capped).arg(s.maxU));
+    if(nonFinite)
+        res.warnings.push_back(QString("%1 values of the absorptance were not finite and were taken as 0").arg(nonFinite));
+    for(int m=0;m<2;m++){
+        double kmax=0.;
+        for(int i=0;i<NeV;i++)
+            if(counts[i]) kmax=std::max(kmax,kMed[m][i]);
+        if(kmax>0.)
+            res.warnings.push_back(QString("k of %1, up to %2 where the emission counts, is taken 0").arg(medium[m]).arg(kmax,0,'g',3));
+    }
+    if(s.V>0. && Epeak>0. && Epeak-s.V<.3)
+        res.warnings.push_back(QString("qV = %1 eV is within 0.3 eV of the peak of the emission, %2 eV: exp(qV/kT) is no longer "
+                                       "the generalized Planck law").arg(s.V).arg(Epeak,0,'f',3));
+    res.ok=true;
+    qDebug("emissionSpectrum: layer %d, T=%g K, V=%g V: J0 %.4e A/cm2 into the input medium, %.4e into the exit "
+           "medium, eta %.4g; worst relative error over u %.1e",s.layer,s.T,s.V,res.J0[0],res.J0[1],res.eta,res.worstIerr);
+    for(const QString& wq : res.warnings)
+        qDebug()<<"emissionSpectrum warning:"<<wq;
+    return res;
 }
 
 
@@ -11399,8 +13593,10 @@ int ksemawc::SOLVE(int imis,int iWL,double *Xp,double *Yp,double *ErrYp){
             ASSEMBLER(iWL,ikind,tetar,vot);
             if(imis<=6)
                 FM=std::abs(ms.measures[imis-1].value[iWL-1]-vot[ivot][s1p2])/ms.measures[imis-1].error[iWL-1];
-            else
-                FM=std::abs(sin(deg2rad*(ms.measures[imis-1].value[iWL-1]-vot[ivot][IPD+1])/2.))/(deg2rad*ms.measures[imis-1].error[iWL-1]);
+            else if(IPD==1)//Delta
+                FM=std::abs(deltaDifference(ms.measures[imis-1].value[iWL-1],vot[ivot][2]))/ms.measures[imis-1].error[iWL-1];
+            else// Psi: 2 sin(x/2), as x for small x: the band within one error, as for T, R and PDS
+                FM=std::abs(2.*sin(deg2rad*(ms.measures[imis-1].value[iWL-1]-vot[ivot][1])/2.))/(deg2rad*ms.measures[imis-1].error[iWL-1]);
             if(FM<=1. && FMold>1.){
                 k1=KCL;
             }
@@ -11413,6 +13609,14 @@ int ksemawc::SOLVE(int imis,int iWL,double *Xp,double *Yp,double *ErrYp){
                 Ndat++;
             }
             FMold=FM;
+        }
+        if(FMold<=1.){// a band that reaches k_max: no point after it is outside, so it ends on its last point
+            Xp[Ndat]=cnk[1].nForced;
+            Yp[Ndat]=0.5*(k1+KCL);
+            ErrYp[Ndat]=0.5*(KCL-k1);
+            if(ErrYp[Ndat]<Dk/4.)
+                ErrYp[Ndat]=Dk/4.;
+            Ndat++;
         }
     }
     par[54][2]=iSpec0Hemi1;
@@ -11469,7 +13673,7 @@ double ksemawc::FMER(double k){
         else
             iShemispherical=false;
         ASSEMBLER(iWL,2,0.,vot);
-        FM=FM+pow(vot[4][1]-ms.measures[5].value[iWL-1],2.);
+        FM=FM+pow((vot[4][1]-ms.measures[5].value[iWL-1])/ms.measures[5].error[iWL-1],2.);
         NMIS++;
     }
     for(int I=1;I<=4;I++){
@@ -11478,11 +13682,11 @@ double ksemawc::FMER(double k){
             ASSEMBLER(iWL,I+2,teta[1+I],vot);
             double DE=ms.measures[6+2*(I-1)].value[iWL-1];
             double DC=vot[5][2];//Delta;
-            double DDE=ms.measures[6+2*(I-1)].error[iWL-1]*deg2rad;
+            double DDE=ms.measures[6+2*(I-1)].error[iWL-1];
             double PE=ms.measures[7+2*(I-1)].value[iWL-1];
             double PC=vot[5][1];//PSI
             double DP=ms.measures[7+2*(I-1)].error[iWL-1];
-            double DFMD=pow((cos(DC*deg2rad)-cos(DE*deg2rad))/DDE,2.);
+            double DFMD=pow(deltaDifference(DC,DE)/DDE,2.);
             double DFMP=pow((PC-PE)/DP,2.);
             if(DATO[5+2*I]==2){
                 FM=FM+DFMD;
@@ -11503,7 +13707,6 @@ double ksemawc::FMER(double k){
 
 int ksemawc::FSQ(void *p, int m, int n, const double *x, double *fvec, int iflag){
     /* calculate the functions at x and return the values in fvec[0] through fvec[m-1] */
-    //struct pointToFit2 *pTF2 = (struct pointToFit2 *)p;
     int ioptf=nint(pmOs[0][1]);
     // addressing fit-parameters to PM
     for(int i=0;i<n;i++){
@@ -11650,6 +13853,17 @@ int ksemawc::FSEM(void *p, int m, int n, const double *x, double *fvec, int ifla
                 ivec++;
             }
         }
+        //computing Apds, as CalcMis does: m counts it among the selected measurements
+        if(DATO[6]==2){
+            if(iSpec0Hemi1==1)
+                iShemispherical=true;
+            else
+                iShemispherical=false;
+            self->ASSEMBLER(i,2,0.,vot);
+            fvec[ivec]=(self->ms.measures[5].value[i-1]-vot[4][1])/self->ms.measures[5].error[i-1];
+            chi2=chi2+pow(fvec[ivec],2.)/fredeg;
+            ivec++;
+        }
         //computing PSI DELTA
         iShemispherical=false;
         for(int j=1;j<=4;j++){
@@ -11657,8 +13871,7 @@ int ksemawc::FSEM(void *p, int m, int n, const double *x, double *fvec, int ifla
                 te=pmTe[j][1]*deg2rad;
                 self->ASSEMBLER(i,2+j,te,vot);
                 if(DATO[7+2*(j-1)]==2){//DELTA
-                    double offset=nint((self->ms.measures[6+2*(j-1)].value[i-1]-vot[5][2])/Dperiod)*Dperiod;
-                    fvec[ivec]=(self->ms.measures[6+2*(j-1)].value[i-1]-vot[5][2]-offset)/self->ms.measures[6+2*(j-1)].error[i-1];
+                    fvec[ivec]=deltaDifference(self->ms.measures[6+2*(j-1)].value[i-1],vot[5][2])/self->ms.measures[6+2*(j-1)].error[i-1];
                     chi2=chi2+pow(fvec[ivec],2.)/fredeg;
                     ivec++;
                 }
@@ -11704,17 +13917,7 @@ int ksemawc::FRCK(void *p, int m, int n, const double *x, double *fvec, int ifla
     int s1p2=nint(par[27][2]);
     int iSpec0Hemi1=nint(par[54][2]);
     double vot[6][3],VNK[N_CNK_HARD_MAX+1][3];
-    double te=0.;
-    if(DATO[4]==2)
-        te=par[6][1]*deg2rad;
-    else if(DATO[8]==2)
-        te=pmTe[1][1]*deg2rad;
-    else if(DATO[10]==2)
-        te=pmTe[2][1]*deg2rad;
-    else if(DATO[12]==2)
-        te=pmTe[3][1]*deg2rad;
-    else if(DATO[14]==2)
-        te=pmTe[4][1]*deg2rad;
+    const double te=par[6][1]*deg2rad;//angle of Rp: each ELI measurement has its own
     // addressing fit parameter onto PM
     int ip;
     for(int i=1;i<=n;i++){
@@ -11740,11 +13943,11 @@ int ksemawc::FRCK(void *p, int m, int n, const double *x, double *fvec, int ifla
         //DELTA_k
         double Trasm=1.,dt,dlim,tol;;
         if(nint(par[50+nint(par[53][2])][3])==1){//incoherent layer
-            if(DATO[1]>0) Trasm=self->ms.measures[0].value[i-1];
-            if(DATO[2]>0) Trasm=self->ms.measures[1].value[i-1];
+            if(DATO[1]==2) Trasm=self->ms.measures[0].value[i-1];//the transmittance of DELTAT
+            else if(DATO[2]==2) Trasm=self->ms.measures[1].value[i-1];
             double dinco=pmD[nint(par[53][2])][1];
             if(iw==1) qDebug("Trasm = %f",Trasm);
-            dt=-0.1*wl/4./3.14/dinco*log(Trasm);
+            dt=beerLambertStep(Trasm,wl,dinco);
             dlim=1.e-10;//dlim
         }
         else{
@@ -11752,6 +13955,9 @@ int ksemawc::FRCK(void *p, int m, int n, const double *x, double *fvec, int ifla
             dlim=1.e-5;//dlim
         }
         tol=dt/1000.;//tol
+        // FindRoot keeps the previous k while |Tcalc-Texp|<=dlim. IbridKernel differentiates FRCK
+        // with a step far wider than this dead band (lmdif with epsfcn=100*tol), so dlim and tol keep
+        // their original values.
         double k=cnk[1].kForced;
         //FindRoot([this](double k){ return DELTAT(k); },k,dt,dlim,tol);
         self->FindRoot([self](double k) {
@@ -11784,29 +13990,13 @@ int ksemawc::FRCK(void *p, int m, int n, const double *x, double *fvec, int ifla
             chi2=chi2+pow(fvec[ivec],2.)/fredeg;
             ivec++;
         }
-        if(DATO[8]==2){
-            self->ASSEMBLER(i,1,te,vot);
-            fvec[ivec]=(self->ms.measures[7].value[i-1]-vot[5][1])/self->ms.measures[7].error[i-1];
-            chi2=chi2+pow(fvec[ivec],2.)/fredeg;
-            ivec++;
-        }
-        if(DATO[10]==2){
-            self->ASSEMBLER(i,1,te,vot);
-            fvec[ivec]=(self->ms.measures[9].value[i-1]-vot[5][1])/self->ms.measures[9].error[i-1];
-            chi2=chi2+pow(fvec[ivec],2.)/fredeg;
-            ivec++;
-        }
-        if(DATO[12]==2){
-            self->ASSEMBLER(i,1,te,vot);
-            fvec[ivec]=(self->ms.measures[11].value[i-1]-vot[5][1])/self->ms.measures[11].error[i-1];
-            chi2=chi2+pow(fvec[ivec],2.)/fredeg;
-            ivec++;
-        }
-        if(DATO[14]==2){
-            self->ASSEMBLER(i,1,te,vot);
-            fvec[ivec]=(self->ms.measures[13].value[i-1]-vot[5][1])/self->ms.measures[13].error[i-1];
-            chi2=chi2+pow(fvec[ivec],2.)/fredeg;
-            ivec++;
+        for(int j=1;j<=4;j++){//Psi_j: with the input medium and the angle of that measurement
+            if(DATO[6+2*j]==2){
+                self->ASSEMBLER(i,2+j,pmTe[j][1]*deg2rad,vot);
+                fvec[ivec]=(self->ms.measures[5+2*j].value[i-1]-vot[5][1])/self->ms.measures[5+2*j].error[i-1];
+                chi2=chi2+pow(fvec[ivec],2.)/fredeg;
+                ivec++;
+            }
         }
         par[54][2]=iSpec0Hemi1;
     }

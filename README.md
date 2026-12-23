@@ -14,15 +14,15 @@ spectrum (such as ASTM G173-03) or on own customized reference spectrum;
 5) predict the angular trend by using a realistic model or the equivalent model algorithm.
 
 Data and software availability:
-kSEMAWc is written in C++ and is provided of a graphical user interface (GUI) for data input-output based on the Qt libraries, which are cross-platforms.
+SEMAW is written in C++ and is provided of a graphical user interface (GUI) for data input-output based on the Qt libraries, which are cross-platforms.
 
-kSEMAWc generates 2D plots based on the Qwt library which is a graphics extension to the Qt GUI application framework.
+SEMAW generates 2D plots based on the Qwt library which is a graphics extension to the Qt GUI application framework.
 
 Code source files, compiled Windows version, user manual as well as a sample of working directories populated with assorted files can be freely downloaded from
 
 \texttt{https://github.com/mmonty1960/ksemaw}
 
-kSEMAWc can be installed in different ways:  copying the 64bit Windows10 executable version folder or compiling the source files in Linux or Windows OS.
+SEMAW can be installed in different ways:  copying the 64bit Windows10 executable version folder or compiling the source files in Linux or Windows OS.
 
 The installation of the precompiled Windows executable simply consists in:
 

@@ -1,10 +1,5 @@
-<<<<<<< HEAD
 # ksemaw_v6.0
 SEMAW (Spectro-Ellipsometric Measurement Analysis Workbench) is a workspace for the analysis of Spectrophotometric (SP), Ellipsometric (ELI) and Photothermal Deflection Spectroscopy (PDS) measurements. To highlight two significant technological improvements over the original version, which was written in FORTRAN and operated via command-line instructions, the source files are labeled as "ksemawc": the letter “k” indicates the use of the Qt libraries to generate the graphical user interface, typical of the desktop Linux KDE environment; the last letter “c” indicates the full software rewriting in C++;  considering this major improvement, the name was changed to kSEMAWc since version 1.0.0. Anyway, for simplicity, the software will be named SEMAW.
-=======
-# ksemaw_v5.0
-kSEMAWc (Spectro-Ellipsometric Measurement Analysis Workbench) is a workspace for the analysis of Spectrophotometric (SP), Ellipsometric (ELI) and Photothermal Deflection Spectroscopy (PDS) measurements. The letter “k” indicates the use of the Qt libraries to generate the graphical user interface, typical of the desktop Linux KDE environment. The last letter “c” indicates the full software rewriting in C++;  considering this major improvement, the name was changed to kSEMAWc since version 1.0.0.
->>>>>>> 6e27d5ff0542c6c53ce7694b4b055e02cea987e8
 
 Features: 
 1) simulate SP, ELI and PDS measurements of a multilayer structure, being known the
